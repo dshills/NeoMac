@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import NvimRPC
+import NvimTestSupport
 import Testing
 
 private let plainEnvironment = ["PATH": "/usr/bin:/bin"]

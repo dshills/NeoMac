@@ -40,6 +40,9 @@ public struct RPCError: Error, Sendable, Equatable, CustomStringConvertible {
 public enum RPCSessionError: Error, Sendable, Equatable {
   /// The session ended before the response arrived, or had already ended.
   case closed(CloseReason)
+  /// No response to the request for `method` arrived within the time the caller allowed.
+  /// A response that arrives later is ignored.
+  case timedOut(method: String)
 }
 
 /// The answer to a request the server sent.
@@ -92,7 +95,11 @@ public final class RPCSession: Sendable {
   private static let logger = Logger(subsystem: "com.dshills.neomac", category: "rpc")
 
   private enum Pending: Sendable {
-    case awaited(method: String, CheckedContinuation<MsgPackValue, any Error>)
+    /// `succeed` is given a reader positioned at the result; `fail` the error to throw.
+    case awaited(
+      method: String,
+      succeed: @Sendable (inout MsgPackReader) -> Void,
+      fail: @Sendable (any Error) -> Void)
     /// Sent with `send`: nothing waits for the response.
     case unawaited(method: String)
   }
@@ -141,21 +148,60 @@ public final class RPCSession: Sendable {
   }
 
   /// Sends a request and returns its result. Throws `RPCError` when the server answers with
-  /// an error and `RPCSessionError.closed` when the session ends first.
-  public func request(_ method: String, _ params: [MsgPackValue] = []) async throws
-    -> MsgPackValue
-  {
-    try await withCheckedThrowingContinuation { continuation in
-      let outcome: Result<UInt32, RPCSessionError> = state.withLock { state in
+  /// an error, `RPCSessionError.closed` when the session ends first, and
+  /// `RPCSessionError.timedOut` when `timeout` is given and passes first.
+  public func request(
+    _ method: String, _ params: [MsgPackValue] = [], timeout: Duration? = nil
+  ) async throws -> MsgPackValue {
+    try await request(method, params, timeout: timeout) { try $0.readValue() }
+  }
+
+  /// Sends a request and decodes its result with `decode`, which runs on the reader thread
+  /// with a cursor positioned at the result. This avoids building a value tree for a large
+  /// result of which little is needed. An error thrown by `decode` is thrown to the caller
+  /// and does not end the session.
+  public func request<Result: Sendable>(
+    _ method: String, _ params: [MsgPackValue] = [], timeout: Duration? = nil,
+    decode: @escaping @Sendable (inout MsgPackReader) throws -> Result
+  ) async throws -> Result {
+    try await withCheckedThrowingContinuation {
+      (continuation: CheckedContinuation<Result, any Error>) in
+      let outcome: Swift.Result<UInt32, RPCSessionError> = state.withLock { state in
         if let reason = state.closeReason { return .failure(.closed(reason)) }
         if state.localCloseRequested { return .failure(.closed(.localClose)) }
         let id = Self.allocateID(&state)
-        state.pending[id] = .awaited(method: method, continuation)
+        state.pending[id] = .awaited(
+          method: method,
+          succeed: { reader in
+            do {
+              continuation.resume(returning: try decode(&reader))
+            } catch {
+              continuation.resume(throwing: error)
+            }
+          },
+          fail: { continuation.resume(throwing: $0) })
         return .success(id)
       }
       switch outcome {
-      case .failure(let error): continuation.resume(throwing: error)
-      case .success(let id): enqueue(Self.encodeRequest(id: id, method: method, params: params))
+      case .failure(let error):
+        continuation.resume(throwing: error)
+      case .success(let id):
+        enqueue(Self.encodeRequest(id: id, method: method, params: params))
+        if let timeout { scheduleTimeout(id: id, after: timeout) }
+      }
+    }
+  }
+
+  /// Fails the request with `id` if it is still waiting when `timeout` has passed.
+  private func scheduleTimeout(id: UInt32, after timeout: Duration) {
+    let nanoseconds =
+      timeout.components.seconds * 1_000_000_000
+      + timeout.components.attoseconds / 1_000_000_000
+    DispatchQueue.global().asyncAfter(deadline: .now() + .nanoseconds(Int(nanoseconds))) {
+      [self] in
+      let pending = state.withLock { $0.pending.removeValue(forKey: id) }
+      if case .awaited(let method, _, let fail) = pending {
+        fail(RPCSessionError.timedOut(method: method))
       }
     }
   }
@@ -239,8 +285,7 @@ public final class RPCSession: Sendable {
       guard count == 4 else { throw MsgPackError.invalid }
       let id = try readMessageID(&message)
       let error = try message.readValue()
-      let result = try message.readValue()
-      resolve(id: id, error: error, result: result)
+      resolve(id: id, error: error, result: &message)
     case 2:
       guard count == 3 else { throw MsgPackError.invalid }
       let method = try message.readString()
@@ -256,14 +301,15 @@ public final class RPCSession: Sendable {
     return id
   }
 
-  private func resolve(id: UInt32, error: MsgPackValue, result: MsgPackValue) {
+  /// Completes the request `id`. `result` is positioned at the response's result value.
+  private func resolve(id: UInt32, error: MsgPackValue, result: inout MsgPackReader) {
     let pending = state.withLock { $0.pending.removeValue(forKey: id) }
     switch pending {
-    case .awaited(let method, let continuation):
+    case .awaited(let method, let succeed, let fail):
       if error.isNil {
-        continuation.resume(returning: result)
+        succeed(&result)
       } else {
-        continuation.resume(throwing: RPCError(method: method, value: error))
+        fail(RPCError(method: method, value: error))
       }
     case .unawaited(let method):
       if !error.isNil {
@@ -284,8 +330,8 @@ public final class RPCSession: Sendable {
       return (reason, pending)
     }
     transport.close()
-    for case .awaited(_, let continuation) in pending {
-      continuation.resume(throwing: RPCSessionError.closed(reason))
+    for case .awaited(_, _, let fail) in pending {
+      fail(RPCSessionError.closed(reason))
     }
     handlers.onClose?(reason)
   }

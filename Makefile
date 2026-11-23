@@ -7,7 +7,7 @@ XCODEBUILD = xcodebuild -project NeoMac.xcodeproj -scheme NeoMac \
              -configuration $(CONFIG) -derivedDataPath $(DERIVED) \
              -destination 'platform=macOS,arch=arm64'
 
-.PHONY: fetch-nvim test app run lint clean
+.PHONY: fetch-nvim test perf app run lint clean
 
 ## Download the pinned Neovim release into Vendor/nvim (checksum verified).
 fetch-nvim:
@@ -17,6 +17,10 @@ fetch-nvim:
 ## there, because the integration tests run against it.
 test: fetch-nvim
 	swift test
+
+## Run the performance tests in a release build; their limits apply only there.
+perf: fetch-nvim
+	swift test -c release --filter Perf
 
 ## Generate the Xcode project and build NeoMac.app.
 app:

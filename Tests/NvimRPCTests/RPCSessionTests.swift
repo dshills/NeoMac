@@ -1,5 +1,6 @@
 import MsgPack
 import NvimRPC
+import NvimTestSupport
 import Testing
 
 /// A session over an in-memory transport, with everything it reports recorded.

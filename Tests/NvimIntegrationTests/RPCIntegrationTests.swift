@@ -2,25 +2,8 @@ import Darwin
 import Foundation
 import MsgPack
 import NvimRPC
-import Synchronization
+import NvimTestSupport
 import Testing
-
-/// A value shared between a test and the handlers it installs.
-final class Locked<Value: Sendable>: Sendable {
-  private let mutex: Mutex<Value>
-
-  init(_ value: Value) {
-    mutex = Mutex(value)
-  }
-
-  var value: Value {
-    mutex.withLock { $0 }
-  }
-
-  func update(_ change: @Sendable (inout Value) -> Void) {
-    mutex.withLock { change(&$0) }
-  }
-}
 
 /// Starts the vendored Neovim as an embedded server, as the app will.
 func spawnEmbeddedNvim(
@@ -28,7 +11,7 @@ func spawnEmbeddedNvim(
 ) throws -> (RPCSession, ChildProcess) {
   let (transport, child) = try spawn(
     executable: try VendoredNvim.executable().path,
-    arguments: ["--embed", "--headless", "--clean"],
+    arguments: ["--embed", "--headless", "--clean", "-n"],
     environment: ProcessInfo.processInfo.environment, cwd: nil)
   let session = RPCSession(transport: transport, handlers: handlers)
   session.start()
@@ -41,7 +24,7 @@ private final class ListeningNvim {
 
   init(address: String) throws {
     process.executableURL = try VendoredNvim.executable()
-    process.arguments = ["--headless", "--clean", "--listen", address]
+    process.arguments = ["--headless", "--clean", "-n", "--listen", address]
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice

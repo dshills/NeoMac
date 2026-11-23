@@ -33,15 +33,24 @@ let package = Package(
       name: "NeoMacCLI", dependencies: ["CLIProtocol"], path: "Sources/neomac",
       swiftSettings: strict),
 
+    // Shared by the test targets: an in-memory transport and small helpers.
+    .target(
+      name: "NvimTestSupport", dependencies: ["MsgPack", "NvimRPC"],
+      path: "Tests/NvimTestSupport", swiftSettings: strict),
+
     .testTarget(name: "MsgPackTests", dependencies: ["MsgPack"], swiftSettings: strict),
     .testTarget(
-      name: "NvimRPCTests", dependencies: ["MsgPack", "NvimRPC"], swiftSettings: strict),
-    .testTarget(name: "NvimUITests", dependencies: ["NvimUI"], swiftSettings: strict),
+      name: "NvimRPCTests", dependencies: ["MsgPack", "NvimRPC", "NvimTestSupport"],
+      swiftSettings: strict),
+    .testTarget(
+      name: "NvimUITests", dependencies: ["MsgPack", "NvimRPC", "NvimUI", "NvimTestSupport"],
+      swiftSettings: strict),
     .testTarget(name: "KeyInputTests", dependencies: ["KeyInput"], swiftSettings: strict),
     .testTarget(name: "CLIProtocolTests", dependencies: ["CLIProtocol"], swiftSettings: strict),
     .testTarget(name: "NeoMacRenderTests", dependencies: ["NeoMacRender"], swiftSettings: strict),
     .testTarget(
-      name: "NvimIntegrationTests", dependencies: ["MsgPack", "NvimRPC", "NvimUI"],
+      name: "NvimIntegrationTests",
+      dependencies: ["MsgPack", "NvimRPC", "NvimUI", "NvimTestSupport"],
       swiftSettings: strict),
   ],
   swiftLanguageModes: [.v6]

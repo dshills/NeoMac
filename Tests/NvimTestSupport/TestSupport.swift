@@ -4,24 +4,24 @@ import NvimRPC
 import Synchronization
 
 /// A value shared between a test and the handlers it installs.
-final class Locked<Value: Sendable>: Sendable {
+public final class Locked<Value: Sendable>: Sendable {
   private let mutex: Mutex<Value>
 
-  init(_ value: Value) {
+  public init(_ value: Value) {
     mutex = Mutex(value)
   }
 
-  var value: Value {
+  public var value: Value {
     mutex.withLock { $0 }
   }
 
-  func update(_ change: @Sendable (inout Value) -> Void) {
+  public func update(_ change: @Sendable (inout Value) -> Void) {
     mutex.withLock { change(&$0) }
   }
 }
 
 /// Polls until `condition` holds. Returns false if it still does not at the timeout.
-func eventually(
+public func eventually(
   timeout: Duration = .seconds(5), _ condition: @Sendable () -> Bool
 ) async -> Bool {
   let deadline = ContinuousClock.now + timeout
@@ -33,16 +33,22 @@ func eventually(
 }
 
 /// A transport whose far end is the test: the test delivers bytes for the session to read
-/// and inspects what the session wrote.
-final class InMemoryTransport: Transport, @unchecked Sendable {
+/// and inspects what the session wrote. With a `responder` it plays the server's part:
+/// each complete message the session writes is handed to it, and whatever it returns is
+/// delivered back.
+public final class InMemoryTransport: Transport, @unchecked Sendable {
   private let condition = NSCondition()
   private var incoming: [UInt8] = []
   private var ended = false
   private var closedFlag = false
   private var written: [UInt8] = []
   private var writes = 0
+  private var writtenDecoder = StreamDecoder()
+  private var responder: (@Sendable (MsgPackValue) -> [MsgPackValue])?
 
-  func read(into buffer: UnsafeMutableRawBufferPointer) throws -> Int {
+  public init() {}
+
+  public func read(into buffer: UnsafeMutableRawBufferPointer) throws -> Int {
     condition.lock()
     defer { condition.unlock() }
     while incoming.isEmpty && !ended {
@@ -54,15 +60,23 @@ final class InMemoryTransport: Transport, @unchecked Sendable {
     return count
   }
 
-  func write(_ bytes: [UInt8]) throws {
+  public func write(_ bytes: [UInt8]) throws {
     condition.lock()
     defer { condition.unlock() }
     guard !closedFlag else { throw TransportError.closed }
     written.append(contentsOf: bytes)
     writes += 1
+    guard let responder else { return }
+    writtenDecoder.feed(bytes)
+    while let message = try? writtenDecoder.next() {
+      for reply in responder(message) {
+        incoming.append(contentsOf: MsgPackEncoder.encode(reply))
+      }
+    }
+    condition.broadcast()
   }
 
-  func close() {
+  public func close() {
     condition.lock()
     closedFlag = true
     ended = true
@@ -72,39 +86,46 @@ final class InMemoryTransport: Transport, @unchecked Sendable {
 
   // MARK: The test's side
 
-  func deliver(_ bytes: [UInt8]) {
+  /// Makes the transport answer what the session writes. Set it before the session starts.
+  public func respond(_ responder: @escaping @Sendable (MsgPackValue) -> [MsgPackValue]) {
+    condition.lock()
+    self.responder = responder
+    condition.unlock()
+  }
+
+  public func deliver(_ bytes: [UInt8]) {
     condition.lock()
     incoming.append(contentsOf: bytes)
     condition.broadcast()
     condition.unlock()
   }
 
-  func deliver(_ value: MsgPackValue) {
+  public func deliver(_ value: MsgPackValue) {
     deliver(MsgPackEncoder.encode(value))
   }
 
-  func deliverEndOfStream() {
+  public func deliverEndOfStream() {
     condition.lock()
     ended = true
     condition.broadcast()
     condition.unlock()
   }
 
-  var isClosed: Bool {
+  public var isClosed: Bool {
     condition.lock()
     defer { condition.unlock() }
     return closedFlag
   }
 
   /// How many times `write` was called.
-  var writeCount: Int {
+  public var writeCount: Int {
     condition.lock()
     defer { condition.unlock() }
     return writes
   }
 
   /// Every complete message the session has written so far.
-  var writtenMessages: [MsgPackValue] {
+  public var writtenMessages: [MsgPackValue] {
     condition.lock()
     let bytes = written
     condition.unlock()
@@ -118,7 +139,7 @@ final class InMemoryTransport: Transport, @unchecked Sendable {
   }
 
   /// The id the session gave its request for `method`.
-  func requestID(for method: String) -> MsgPackValue? {
+  public func requestID(for method: String) -> MsgPackValue? {
     writtenMessages.first { $0[0] == 0 && $0[2]?.stringValue == method }?[1]
   }
 }

@@ -1,0 +1,433 @@
+import MsgPack
+import NvimRPC
+import NvimTestSupport
+import NvimUI
+import Testing
+
+/// What the scripted server answers to one request.
+private enum Answer {
+  case result(MsgPackValue)
+  case error(String)
+  /// No answer at all.
+  case silence
+}
+
+private func apiInfo(apiLevel: Int, channel: Int = 3) -> MsgPackValue {
+  [
+    .int(Int64(channel)),
+    [
+      "version": [
+        "major": 0, "minor": 12, "patch": 6, "api_level": .int(Int64(apiLevel)),
+        "api_compatible": 0, "prerelease": false,
+      ],
+      "functions": [["name": "nvim_eval", "parameters": [["String", "expr"]]]],
+      "types": [:],
+    ],
+  ]
+}
+
+/// A session over an in-memory transport that plays a Neovim server from a script.
+private struct Harness {
+  let transport = InMemoryTransport()
+  let updates = Locked(0)
+  let session: UISession
+
+  init(
+    uiLimits: UILimits = .standard,
+    script: @escaping @Sendable (_ method: String, _ params: [MsgPackValue]) -> Answer = {
+      method, _ in
+      method == "nvim_get_api_info" ? .result(apiInfo(apiLevel: 14)) : .result(nil)
+    }
+  ) {
+    transport.respond { message in
+      guard message[0] == 0, let id = message[1], let method = message[2]?.stringValue else {
+        return []
+      }
+      switch script(method, message[3]?.arrayValue ?? []) {
+      case .result(let value): return [[1, id, nil, value]]
+      case .error(let text): return [[1, id, [0, .string(text)], nil]]
+      case .silence: return []
+      }
+    }
+    let updates = updates
+    session = UISession(
+      transport: transport, generation: 7, uiLimits: uiLimits, log: { _ in },
+      onUpdate: { updates.update { $0 += 1 } })
+    session.start()
+  }
+
+  var options: UISession.AttachOptions {
+    UISession.AttachOptions(columns: 80, rows: 24, appVersion: "1.2.3")
+  }
+
+  /// The methods of the requests written so far, in order.
+  var calls: [String] {
+    transport.writtenMessages.compactMap { $0[2]?.stringValue }
+  }
+
+  func params(of method: String) -> [[MsgPackValue]] {
+    transport.writtenMessages.filter { $0[2]?.stringValue == method }
+      .map { $0[3]?.arrayValue ?? [] }
+  }
+
+  func redraw(_ batches: MsgPackValue...) {
+    transport.deliver([2, "redraw", .array(batches)])
+  }
+
+  func events() -> [UIEvent] {
+    session.events.drain().map(\.event)
+  }
+}
+
+// MARK: - Attach (SPEC.md PROC-3, PROC-4, PLAT-5, CFG-1)
+
+@Test func attachMakesTheCallsInTheRequiredOrder() async throws {
+  let harness = Harness()
+  let info = try await harness.session.attach(harness.options)
+  #expect(
+    info
+      == APIInfo(channel: 3, version: NvimVersion(major: 0, minor: 12, patch: 6, apiLevel: 14)))
+  #expect(
+    harness.calls == [
+      "nvim_get_api_info", "nvim_set_var", "nvim_set_var", "nvim_set_var",
+      "nvim_set_client_info", "nvim_ui_attach",
+    ])
+  #expect(
+    harness.params(of: "nvim_set_var") == [
+      ["neomac", true], ["neomac_version", "1.2.3"], ["neomac_channel", 3],
+    ])
+  #expect(
+    harness.params(of: "nvim_set_client_info") == [
+      ["NeoMac", ["major": 1, "minor": 2, "patch": 3], "ui", [:], [:]]
+    ])
+  #expect(
+    harness.params(of: "nvim_ui_attach") == [
+      [80, 24, ["rgb": true, "ext_linegrid": true, "ext_multigrid": false]]
+    ])
+  harness.session.close()
+}
+
+@Test func attachPassesTheMultigridSetting() async throws {
+  let harness = Harness()
+  var options = harness.options
+  options.multigrid = true
+  options.columns = 100
+  options.rows = 30
+  try await harness.session.attach(options)
+  #expect(
+    harness.params(of: "nvim_ui_attach") == [
+      [100, 30, ["rgb": true, "ext_linegrid": true, "ext_multigrid": true]]
+    ])
+  harness.session.close()
+}
+
+@Test func theHooksRunAtTheirPlacesInTheSequence() async throws {
+  let harness = Harness()
+  let callsAtPreAttach = Locked<[String]>([])
+  let callsAtWillSend = Locked<[String]>([])
+  var options = harness.options
+  options.preAttach = { rpc in
+    callsAtPreAttach.update { $0 = harness.calls }
+    _ = try await rpc.request("nvim_set_option_value", ["background", "dark", [:]])
+  }
+  options.willSendAttach = {
+    callsAtWillSend.update { $0 = harness.calls }
+  }
+  try await harness.session.attach(options)
+  // After the variables, before the client info.
+  #expect(
+    callsAtPreAttach.value == ["nvim_get_api_info", "nvim_set_var", "nvim_set_var", "nvim_set_var"])
+  // After every other call has succeeded, before nvim_ui_attach is written.
+  #expect(
+    callsAtWillSend.value == [
+      "nvim_get_api_info", "nvim_set_var", "nvim_set_var", "nvim_set_var",
+      "nvim_set_option_value", "nvim_set_client_info",
+    ])
+  #expect(harness.calls.last == "nvim_ui_attach")
+  harness.session.close()
+}
+
+@Test(arguments: [14, 15, 99])
+func aSupportedApiLevelIsAccepted(level: Int) async throws {
+  let harness = Harness { method, _ in
+    method == "nvim_get_api_info" ? .result(apiInfo(apiLevel: level)) : .result(nil)
+  }
+  let info = try await harness.session.attach(harness.options)
+  #expect(info.version.apiLevel == level)
+  #expect(harness.calls.last == "nvim_ui_attach")
+  harness.session.close()
+}
+
+@Test func anApiLevelBelowTheMinimumIsRejectedBeforeAnythingElseIsSent() async throws {
+  let harness = Harness { method, _ in
+    method == "nvim_get_api_info" ? .result(apiInfo(apiLevel: 13)) : .result(nil)
+  }
+  let old = NvimVersion(major: 0, minor: 12, patch: 6, apiLevel: 13)
+  await #expect(throws: AttachError.unsupportedVersion(old)) {
+    try await harness.session.attach(harness.options)
+  }
+  #expect(harness.calls == ["nvim_get_api_info"])
+  #expect(!old.isSupported)
+  #expect(old.description == "0.12.6")
+  #expect(NvimVersion.minimumAPILevel == 14)
+  harness.session.close()
+}
+
+@Test func aCallThatReturnsAnErrorFailsTheAttachNamingTheCall() async throws {
+  let failingVariable = Harness { method, params in
+    switch method {
+    case "nvim_get_api_info": return .result(apiInfo(apiLevel: 14))
+    case "nvim_set_var" where params.first == "neomac_version": return .error("no such thing")
+    default: return .result(nil)
+    }
+  }
+  await #expect(
+    throws: AttachError.callFailed(name: "nvim_set_var", reason: "no such thing")
+  ) {
+    try await failingVariable.session.attach(failingVariable.options)
+  }
+  // Nothing after the failed call was sent.
+  #expect(failingVariable.calls == ["nvim_get_api_info", "nvim_set_var", "nvim_set_var"])
+  failingVariable.session.close()
+
+  let failingAttach = Harness { method, _ in
+    switch method {
+    case "nvim_get_api_info": return .result(apiInfo(apiLevel: 14))
+    case "nvim_ui_attach": return .error("UI already attached to channel")
+    default: return .result(nil)
+    }
+  }
+  await #expect(
+    throws: AttachError.callFailed(
+      name: "nvim_ui_attach", reason: "UI already attached to channel")
+  ) {
+    try await failingAttach.session.attach(failingAttach.options)
+  }
+  failingAttach.session.close()
+
+  let malformed = Harness { _, _ in .result("not api info") }
+  await #expect(throws: AttachError.self) {
+    try await malformed.session.attach(malformed.options)
+  }
+  #expect(malformed.calls == ["nvim_get_api_info"])
+  malformed.session.close()
+}
+
+@Test func aCallThatDoesNotAnswerInTimeFailsTheAttachNamingTheCall() async throws {
+  let harness = Harness { method, _ in
+    switch method {
+    case "nvim_get_api_info": return .result(apiInfo(apiLevel: 14))
+    case "nvim_set_client_info": return .silence
+    default: return .result(nil)
+    }
+  }
+  var options = harness.options
+  options.callTimeout = .milliseconds(100)
+  let started = ContinuousClock.now
+  await #expect(
+    throws: AttachError.callFailed(
+      name: "nvim_set_client_info", reason: "no response within 0.1 seconds")
+  ) {
+    try await harness.session.attach(options)
+  }
+  let elapsed = ContinuousClock.now - started
+  #expect(elapsed >= .milliseconds(100))
+  #expect(elapsed < .seconds(3))
+  #expect(harness.calls.last == "nvim_set_client_info")
+  harness.session.close()
+}
+
+@Test func thereIsNoTimeLimitOnTheAttachCallItself() async throws {
+  let harness = Harness { method, _ in
+    switch method {
+    case "nvim_get_api_info": return .result(apiInfo(apiLevel: 14))
+    case "nvim_ui_attach": return .silence
+    default: return .result(nil)
+    }
+  }
+  var options = harness.options
+  options.callTimeout = .milliseconds(50)
+  let finished = Locked(false)
+  let attaching = Task {
+    try await harness.session.attach(options)
+    finished.update { $0 = true }
+  }
+  let transport = harness.transport
+  #expect(await eventually { transport.requestID(for: "nvim_ui_attach") != nil })
+  // Well past the timeout the other calls have: the user may be answering a prompt.
+  try await Task.sleep(for: .milliseconds(300))
+  #expect(!finished.value)
+
+  let id = try #require(transport.requestID(for: "nvim_ui_attach"))
+  transport.deliver([1, id, nil, nil])
+  try await attaching.value
+  #expect(finished.value)
+  harness.session.close()
+}
+
+@Test func aConnectionThatClosesDuringAttachFailsTheAttach() async throws {
+  let harness = Harness { _, _ in .silence }
+  let attaching = Task { try await harness.session.attach(harness.options) }
+  let transport = harness.transport
+  #expect(await eventually { transport.requestID(for: "nvim_get_api_info") != nil })
+  transport.deliverEndOfStream()
+  await #expect(throws: AttachError.self) { try await attaching.value }
+}
+
+// MARK: - Frames and events
+
+@Test func threeFlushesConsumedLateYieldTheLastFrameAndEveryEventInOrder() async throws {
+  let harness = Harness()
+  harness.redraw(
+    ["grid_resize", [1, 4, 1]], ["grid_line", [1, 0, 0, [["a", 0]], false]],
+    ["set_title", ["one"]], ["flush", []])
+  harness.redraw(
+    ["grid_line", [1, 0, 0, [["b", 0]], false]], ["set_title", ["two"]], ["bell", []],
+    ["flush", []])
+  harness.redraw(
+    ["grid_line", [1, 0, 0, [["c", 0]], false]], ["set_title", ["three"]], ["flush", []])
+  let session = harness.session
+  #expect(await eventually { session.events.count == 4 })
+
+  // The consumer was away for all three: it sees only the newest frame.
+  let frame = try #require(session.takeSnapshot())
+  #expect(frame.sequence == 3)
+  #expect(frame.generation == 7)
+  #expect(frame.grid(1)?.cell(row: 0, col: 0).text == "c")
+  #expect(session.takeSnapshot() == nil)
+  // But every event, in order, each tagged with the session's generation.
+  let drained = session.events.drain()
+  #expect(
+    drained.map(\.event) == [
+      .titleChanged("one"), .titleChanged("two"), .bell, .titleChanged("three"),
+    ])
+  #expect(drained.allSatisfy { $0.generation == 7 })
+  #expect(harness.updates.value >= 1)
+  harness.session.close()
+}
+
+@Test func restartFollowedByTheChannelClosingIsDrainedInThatOrder() async throws {
+  let harness = Harness()
+  harness.redraw(["restart", ["/tmp/new-server.sock"]])
+  harness.transport.deliverEndOfStream()
+  let session = harness.session
+  #expect(await eventually { session.events.count == 2 })
+  #expect(harness.events() == [.restart(address: "/tmp/new-server.sock"), .channelClosed(.eof)])
+}
+
+@Test func aBatchThatEndsWithoutAFlushLeavesNothingBehindButTheClose() async throws {
+  let harness = Harness()
+  harness.redraw(
+    ["grid_resize", [1, 4, 1]], ["grid_line", [1, 0, 0, [["a", 0]], false]],
+    ["set_title", ["never shown"]], ["bell", []])
+  harness.transport.deliverEndOfStream()
+  let session = harness.session
+  #expect(await eventually { session.events.count >= 1 })
+  // No title change, no bell, no frame: nothing from a state between two flushes.
+  #expect(harness.events() == [.channelClosed(.eof)])
+  #expect(session.takeSnapshot() == nil)
+}
+
+@Test func aConnectEventInABatchWithNoFlushIsDrained() async throws {
+  let harness = Harness()
+  harness.redraw(["set_title", ["staged"]], ["connect", ["127.0.0.1:6666"]])
+  let session = harness.session
+  #expect(await eventually { session.events.count == 1 })
+  #expect(harness.events() == [.connect(address: "127.0.0.1:6666")])
+  #expect(harness.updates.value >= 1)
+  harness.session.close()
+}
+
+@Test func aBufferNotificationDoesNotWaitForAFlush() async throws {
+  let harness = Harness()
+  harness.transport.deliver([
+    2, "neomac_buf",
+    [["name": "/tmp/a file.txt", "modified": true, "buftype": "", "future": 1]],
+  ])
+  let session = harness.session
+  #expect(await eventually { session.events.count == 1 })
+  let expected = BufferInfo(
+    nameBytes: Array("/tmp/a file.txt".utf8), isModified: true, buftype: "")
+  #expect(harness.events() == [.bufferInfo(expected)])
+  #expect(expected.name == "/tmp/a file.txt")
+
+  // A malformed one is dropped; the session carries on.
+  harness.transport.deliver([2, "neomac_buf", ["not a map"]])
+  harness.transport.deliver([2, "neomac_buf", []])
+  harness.transport.deliver([2, "some_other_notification", [1, 2, 3]])
+  harness.transport.deliver([
+    2, "neomac_buf", [["name": "", "modified": false, "buftype": "help"]],
+  ])
+  #expect(await eventually { session.events.count == 1 })
+  #expect(
+    harness.events() == [.bufferInfo(BufferInfo(nameBytes: [], isModified: false, buftype: "help"))]
+  )
+  harness.session.close()
+}
+
+@Test func exceedingAModelLimitClosesTheSessionNamingTheLimit() async throws {
+  let harness = Harness()
+  harness.redraw(["grid_resize", [1, 5000, 10]])
+  let session = harness.session
+  #expect(await eventually { session.events.count == 1 })
+  #expect(harness.events() == [.channelClosed(.limitExceeded("grid size"))])
+  #expect(harness.transport.isClosed)
+}
+
+@Test func aMalformedRedrawClosesTheSessionAsInvalidData() async throws {
+  let harness = Harness()
+  harness.redraw(["grid_resize", [1, "wide", 10]])
+  let session = harness.session
+  #expect(await eventually { session.events.count == 1 })
+  #expect(harness.events() == [.channelClosed(.invalidData)])
+}
+
+@Test func closingTheSessionIsReportedAsALocalClose() async throws {
+  let harness = Harness()
+  harness.session.close()
+  let session = harness.session
+  #expect(await eventually { session.events.count == 1 })
+  #expect(harness.events() == [.channelClosed(.localClose)])
+}
+
+@Test func aStalledConsumerHoldsTheReaderBackWithoutLosingEvents() async throws {
+  // A queue of four, and one notification carrying twenty events that are queued at once.
+  let harness = Harness(uiLimits: UILimits(maxPendingEvents: 4))
+  let batch = MsgPackValue.array(
+    ["connect"] + (0..<20).map { [.string("server \($0)")] })
+  harness.redraw(batch)
+  let session = harness.session
+  #expect(await eventually { session.events.count == 4 })
+  try await Task.sleep(for: .milliseconds(50))
+  #expect(session.events.count == 4)
+  // The reader told the consumer there was something to drain before it waited.
+  #expect(harness.updates.value >= 1)
+
+  var drained: [UIEvent] = []
+  let deadline = ContinuousClock.now + .seconds(10)
+  while drained.count < 20 && ContinuousClock.now < deadline {
+    drained.append(contentsOf: harness.events())
+    try await Task.sleep(for: .milliseconds(1))
+  }
+  #expect(drained == (0..<20).map { .connect(address: "server \($0)") })
+  harness.session.close()
+}
+
+@Test func aRequestCanCaptureTheScreenAsOfItsResponse() async throws {
+  let harness = Harness { _, _ in .silence }
+  let session = harness.session
+  let capturing = Task { try await session.requestCapturingFrame("nvim_exec_lua", ["x", []]) }
+  let transport = harness.transport
+  #expect(await eventually { transport.requestID(for: "nvim_exec_lua") != nil })
+  let id = try #require(transport.requestID(for: "nvim_exec_lua"))
+
+  // The redraw is sent before the response, so the captured screen includes it.
+  harness.redraw(
+    ["grid_resize", [1, 2, 1]], ["grid_line", [1, 0, 0, [["o", 0], ["k"]], false]], ["flush", []])
+  transport.deliver([1, id, nil, "done"])
+  let (result, frame) = try await capturing.value
+  #expect(result == "done")
+  #expect(frame.sequence == 1)
+  #expect(frame.grid(1)?.rows[0].map(\.text).joined() == "ok")
+  harness.session.close()
+}
