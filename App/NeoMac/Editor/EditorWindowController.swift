@@ -7,6 +7,7 @@ import NeoMacRender
 import NvimRPC
 import NvimUI
 import Synchronization
+import os
 
 /// Lets the reader thread ask for one pass of the main thread, however many times it asks
 /// before that pass runs.
@@ -54,6 +55,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
   private let server: ServerLauncher.Server
   private let generation = 1
   private var session: UISession?
+  private static let log = Logger(subsystem: "com.dshills.neomac", category: "window")
   private let signal = UpdateSignal()
   private let cursor = CursorController()
   private var lastCursor: CursorPosition?
@@ -89,7 +91,18 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     window.title = "NeoMac"  // until Neovim sets one (SPEC.md GRID-10)
     window.contentView = view
     window.delegate = self
+    // New windows start at 120 by 40 cells, or at the size of the editor window most
+    // recently resized (SPEC.md WIN-3).
+    let grid = settings.newWindowGridSize
+    let cell = view.cellSize
+    window.setContentSize(
+      NSSize(
+        width: (cell.width * CGFloat(grid.columns)).rounded(.up),
+        height: (cell.height * CGFloat(grid.rows)).rounded(.up)))
     window.center()
+    // Native tabs and full screen; each tab stays a window with its own server (WIN-5).
+    window.tabbingIdentifier = "NeoMacEditor"
+    window.collectionBehavior.insert(.fullScreenPrimary)
     // The title bar takes the editor's background colour (SPEC.md REND-13).
     window.titlebarAppearsTransparent = true
     updateMinimumSize()
@@ -206,6 +219,16 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     sentGridSize = size
     var options = UISession.AttachOptions(
       columns: size.columns, rows: size.rows, multigrid: isMultigrid, appVersion: appVersion)
+    if settings.syncBackground {
+      // Before the user's configuration loads, so a configuration that sets
+      // `background` itself has the last word (SPEC.md APPR-2 a).
+      let dark = AppearanceController.isDark
+      let timeout = options.callTimeout
+      options.preAttach = { rpc in
+        _ = try await rpc.request(
+          "nvim_set_option_value", ServerScripts.setBackground(dark: dark), timeout: timeout)
+      }
+    }
     options.willSendAttach = { [weak self] in
       // Runs on whichever thread the attach is on. The window must be up and taking
       // keys before nvim_ui_attach is written, because the user's configuration may
@@ -220,8 +243,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     }
     Task { [weak self] in
       do {
-        try await session.attach(options)
-        self?.didAttach()
+        let info = try await session.attach(options)
+        self?.didAttach(info)
       } catch {
         self?.attachFailed(error)
       }
@@ -236,9 +259,13 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     gridSizeChanged(columns: view.fittingGridSize.columns, rows: view.fittingGridSize.rows)
   }
 
-  private func didAttach() {
+  private func didAttach(_ info: APIInfo) {
     guard state == .starting else { return }
     state = .attached
+    // The autocommands that report the current buffer, for the proxy icon (WIN-6). The
+    // first report comes at once, for whatever buffer is current now.
+    session?.rpc.send(
+      "nvim_exec_lua", ServerScripts.installBufferReports(channel: info.channel))
     if let reason = closeDuringStart {
       closeDuringStart = nil
       channelClosed(reason)
@@ -352,12 +379,62 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       apply(fonts.setGuifont(value))
     case .optionChanged(.linespace(let value)):
       apply(fonts.setLinespace(Double(value)))
-    case .restart, .connect, .bufferInfo:
-      break  // handled from later phases on
+    case .bufferInfo(let info):
+      showBuffer(info)
+    case .restart, .connect:
+      break  // handled from a later phase on
     }
   }
 
+  /// Shows which file the window is on, and whether it has unsaved changes, in the title
+  /// bar (SPEC.md WIN-6).
+  private func showBuffer(_ info: BufferInfo) {
+    if info.representsFile {
+      let path = info.nameBytes.map { CChar(bitPattern: $0) } + [0]
+      window.representedURL = URL(
+        fileURLWithFileSystemRepresentation: path, isDirectory: false, relativeTo: nil)
+    } else {
+      window.representedURL = nil
+    }
+    window.isDocumentEdited = info.isModified
+    #if DEBUG
+      // For checking the 100 ms bound: how long after Neovim's event this was applied.
+      if info.eventTime > 0 {
+        let delay = (Date().timeIntervalSince1970 - info.eventTime) * 1000
+        Self.log.debug(
+          "neomac_buf applied \(delay, format: .fixed(precision: 1)) ms after the event")
+      }
+    #endif
+  }
+
   // MARK: - To the server
+
+  /// Runs an Ex command for a menu action. An error is shown by Neovim in its own message
+  /// area; NeoMac shows nothing (SPEC.md MENU-3).
+  func runCommand(_ command: String) {
+    guard state == .attached else { return }
+    session?.rpc.send("nvim_exec_lua", ServerScripts.runCommand(command))
+  }
+
+  /// Edit ▸ Copy: yanks the selection to the system clipboard.
+  func copySelection() {
+    sendInput("\"+y")
+  }
+
+  /// Edit ▸ Paste: gives Neovim the text as a paste, not as typed keys.
+  func paste(_ text: String) {
+    guard state == .attached else { return }
+    session?.rpc.send("nvim_paste", [.string(text), true, -1])
+  }
+
+  /// Sets Neovim's `background` to match the app's appearance (SPEC.md APPR-2 b).
+  func syncBackground(dark: Bool) {
+    guard state == .attached else { return }
+    session?.rpc.send("nvim_set_option_value", ServerScripts.setBackground(dark: dark))
+  }
+
+  /// The current mode's name, for enabling menu items.
+  var modeName: String { view.modeName }
 
   private func sendInput(_ text: String) {
     guard state == .starting || state == .attached || state == .closing else { return }
@@ -406,11 +483,12 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       state = .closing
       Task { [weak self] in
         do {
-          _ = try await session.rpc.request("nvim_command", ["confirm qall"])
-          // An answer means Neovim is still running: the user cancelled its prompt.
+          _ = try await session.rpc.request(
+            "nvim_exec_lua", ServerScripts.runCommand("confirm qall"))
+          // An answer means Neovim is still running: the user cancelled its prompt, or
+          // Neovim refused and has said why on its own screen.
           self?.closeWasCancelled()
         } catch is RPCError {
-          // Neovim refused, and has said why on its own screen.
           self?.closeWasCancelled()
         } catch {
           // The channel closed: `channelClosed` deals with it.
@@ -530,6 +608,11 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 
   func windowDidResignKey(_ notification: Notification) {
     cursor.isKeyWindow = false
+  }
+
+  /// The size new windows take is that of the window most recently resized (WIN-3).
+  func windowDidEndLiveResize(_ notification: Notification) {
+    settings.newWindowGridSize = view.fittingGridSize
   }
 
   // MARK: - Checks

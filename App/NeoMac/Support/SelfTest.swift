@@ -45,6 +45,9 @@
           }
         }
 
+        @MainActor func closeSettings() {
+          for window in NSApp.windows where window.title == "Settings" { window.close() }
+        }
         guard let controller = delegate.frontController else {
           report.append("no window")
           finish(2)
@@ -55,6 +58,83 @@
         report.append("server command: \(controller.serverCommand.executable)")
         report.append("server arguments: \(controller.serverCommand.arguments)")
         guard controller.state == .attached else { finish(1) }
+        report.append("grid of a new window: \(controller.view.fittingGridSize)")
+
+        // The menu bar.
+        let menu = NSApp.mainMenu
+        report.append("menus: \(menu?.items.map(\.title) ?? [])")
+        var equivalents: [String] = []
+        var copyItem: NSMenuItem?
+        for top in menu?.items ?? [] {
+          for item in top.submenu?.items ?? [] where !item.isSeparatorItem {
+            if MainMenu.command(of: item) == .copy { copyItem = item }
+            if !item.keyEquivalent.isEmpty, let command = MainMenu.command(of: item) {
+              equivalents.append(
+                "\(command.rawValue)=\(delegate.settings.menuShortcuts.shortcut(for: command)?.display ?? "?")"
+              )
+            }
+          }
+        }
+        report.append("key equivalents: \(equivalents.joined(separator: " "))")
+        if let copyItem {
+          report.append("Copy enabled in normal mode: \(delegate.validateMenuItem(copyItem))")
+        }
+
+        // File ▸ Save in a buffer with no name: Neovim shows its own error (E32).
+        @MainActor func screenText() -> String {
+          guard let snapshot = controller.view.shownSnapshot,
+            let size = Compositor.screenSize(snapshot)
+          else { return "" }
+          return (0..<size.rows).map { row in
+            (0..<size.columns).map { Compositor.composedText(snapshot, row: row, col: $0) ?? "" }
+              .joined()
+          }.joined(separator: "\n")
+        }
+        controller.sendForSelfTest("ix<Esc>")
+        delegate.saveBuffer(nil)
+        await wait { screenText().contains("E32") }
+        report.append("Save with no file name shows E32 in Neovim: \(screenText().contains("E32"))")
+        report.append(
+          "alerts or sheets shown by the app: \(NSApp.windows.filter { $0.isSheet || $0 is NSPanel }.count)"
+        )
+        controller.sendForSelfTest("u")
+
+        // The proxy icon: the file being edited, and whether it has unsaved changes.
+        let file = directory + "/proxy test.txt"
+        try? "saved\n".write(toFile: file, atomically: true, encoding: .utf8)
+        controller.sendForSelfTest(":edit! \(file.replacingOccurrences(of: " ", with: "\\ "))<CR>")
+        await wait { controller.window.representedURL?.lastPathComponent == "proxy test.txt" }
+        report.append(
+          "represented file: \(controller.window.representedURL?.lastPathComponent ?? "none")")
+        report.append("edited before a change: \(controller.window.isDocumentEdited)")
+        controller.sendForSelfTest("ochanged<Esc>")
+        await wait { controller.window.isDocumentEdited }
+        report.append("edited after a change: \(controller.window.isDocumentEdited)")
+        if let copyItem {
+          controller.sendForSelfTest("v")
+          await wait { controller.modeName == "visual" }
+          report.append("Copy enabled in visual mode: \(delegate.validateMenuItem(copyItem))")
+          controller.sendForSelfTest("<Esc>")
+        }
+        controller.sendForSelfTest(":enew!<CR>")
+        await wait { controller.window.representedURL == nil }
+        report.append(
+          "represented file for an unnamed buffer: \(controller.window.representedURL?.lastPathComponent ?? "none")"
+        )
+
+        // The Settings window, drawn to a file.
+        delegate.showSettings(nil)
+        try? await Task.sleep(for: .milliseconds(400))
+        if let content = SettingsWindowController.shared.contentView,
+          let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds)
+        {
+          content.cacheDisplay(in: content.bounds, to: bitmap)
+          let written =
+            (try? bitmap.representation(using: .png, properties: [:])?.write(
+              to: URL(fileURLWithPath: directory + "/settings.png"))) != nil
+          report.append("settings window drawn: \(written), size \(content.bounds.size)")
+        }
+        closeSettings()
 
         controller.sendForSelfTest("iHello from NeoMac<Esc>")
 

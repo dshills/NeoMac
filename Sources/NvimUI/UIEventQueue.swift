@@ -34,12 +34,20 @@ public struct BufferInfo: Sendable, Equatable {
   public var isModified: Bool
   /// The `buftype` option: empty for a normal file buffer.
   public var buftype: String
+  /// When the Neovim event happened: seconds since 1970 by the server's clock. Zero when
+  /// the report does not say.
+  public var eventTime: Double
 
-  public init(nameBytes: [UInt8], isModified: Bool, buftype: String) {
+  public init(nameBytes: [UInt8], isModified: Bool, buftype: String, eventTime: Double = 0) {
     self.nameBytes = nameBytes
     self.isModified = isModified
     self.buftype = buftype
+    self.eventTime = eventTime
   }
+
+  /// Whether the buffer is a file that the window should represent: it has a name and is
+  /// an ordinary buffer (SPEC.md WIN-6).
+  public var representsFile: Bool { !nameBytes.isEmpty && buftype.isEmpty }
 
   public var name: String { String(decoding: nameBytes, as: UTF8.self) }
 
@@ -52,6 +60,7 @@ public struct BufferInfo: Sendable, Equatable {
       case "name": nameBytes = try reader.readBinary()
       case "modified": isModified = try reader.readBool()
       case "buftype": buftype = try reader.readString()
+      case "time": eventTime = try reader.readDouble()
       default: try reader.skipValue()
       }
     }

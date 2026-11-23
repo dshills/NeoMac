@@ -1,25 +1,52 @@
 import AppKit
-import Metal
 import NeoMacCore
-import NvimRPC
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
-  private let settings = Settings()
-  private var controllers: [EditorWindowController] = []
-  /// True between the user asking to quit and every window having closed or one refusing.
-  private var isTerminating = false
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+  let settings = Settings()
+  private(set) lazy var windows = WindowManager(settings: settings)
+  private var appearance: AppearanceController?
+  private var settingsObserver: (any NSObjectProtocol)?
+  private var shortcutsInMenu = MenuShortcuts()
 
   static var appVersion: String {
     Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
-    NSApp.mainMenu = makeMainMenu()
-    newWindow(nil)
+    rebuildMenu()
+    let appearance = AppearanceController(settings: settings)
+    appearance.onBackgroundShouldSync = { [weak self] dark in
+      for controller in self?.windows.controllers ?? [] {
+        controller.syncBackground(dark: dark)
+      }
+    }
+    self.appearance = appearance
+    // The menu follows changes to its key equivalents at once (SPEC.md MENU-2).
+    settingsObserver = NotificationCenter.default.addObserver(
+      forName: Settings.didChangeNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, self.settings.menuShortcuts != self.shortcutsInMenu else { return }
+        self.rebuildMenu()
+      }
+    }
+
+    var arguments: [String] = []
+    #if DEBUG
+      // The self-test types keys, so it only ever runs against a clean Neovim.
+      if SelfTest.isRequested { arguments = SelfTest.serverArguments }
+    #endif
+    // Launched without files: one new window (SPEC.md WIN-2).
+    windows.newWindow(serverArguments: arguments)
     #if DEBUG
       SelfTest.runIfRequested(delegate: self)
     #endif
+  }
+
+  private func rebuildMenu() {
+    shortcutsInMenu = settings.menuShortcuts
+    NSApp.mainMenu = MainMenu.make(shortcuts: shortcutsInMenu)
   }
 
   /// NeoMac keeps running with no editor windows (SPEC.md WIN-1).
@@ -27,118 +54,112 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     false
   }
 
+  /// Activating the app with no editor windows opens one (SPEC.md WIN-1).
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-    if controllers.isEmpty { newWindow(nil) }
+    if windows.controllers.isEmpty { windows.newWindow() }
     return true
   }
 
-  /// Quitting closes every window the way its close button does: each server is asked to
-  /// quit and may ask the user about unsaved changes (SPEC.md PROC-11).
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard !controllers.isEmpty else { return .terminateNow }
-    isTerminating = true
-    for controller in controllers { controller.requestClose() }
-    return .terminateLater
+    windows.applicationShouldTerminate()
   }
 
-  // MARK: - Windows
+  var frontController: EditorWindowController? { windows.frontController }
 
-  var frontController: EditorWindowController? {
-    controllers.first { $0.window.isKeyWindow } ?? controllers.last
+  // MARK: - Menu
+
+  func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+    guard let command = MainMenu.command(of: menuItem) else { return true }
+    switch command {
+    case .copy:
+      // Only when there is a selection to copy.
+      let mode = frontController?.modeName
+      return mode == "visual" || mode == "visual_select"
+    case .save, .close, .closeWindow, .paste, .bigger, .smaller, .actualSize:
+      return frontController != nil
+    case .acknowledgements, .checkForUpdates, .open, .connectToServer:
+      return false  // arrive in later phases
+    default:
+      return true
+    }
   }
 
   @objc func newWindow(_ sender: Any?) {
-    guard let device = MTLCreateSystemDefaultDevice() else {
-      alert("NeoMac cannot draw on this Mac", "No Metal device is available.")
-      return
-    }
-    var arguments: [String] = []
-    #if DEBUG
-      // The self-test types keys, so it only ever runs against a clean Neovim.
-      if SelfTest.isRequested { arguments = SelfTest.serverArguments }
-    #endif
-    let server: ServerLauncher.Server
-    do {
-      server = try ServerLauncher.launch(settings: settings, cliArguments: arguments)
-    } catch ServerCommand.Failure.notExecutable(let path) {
-      // SPEC.md BUND-3: name the path; never fall back to the bundled binary.
-      alert(
-        "Neovim cannot be started",
-        "\(path) does not exist or is not an executable file. "
-          + "Check the Neovim binary setting.")
-      return
-    } catch let failure as POSIXFailure {
-      // SPEC.md PROC-15: the binary and the system's error text.
-      let path = settings.nvimPath.isEmpty ? ServerLauncher.bundledNvimPath : settings.nvimPath
-      alert("Neovim cannot be started", "\(path): \(failure.message)")
-      return
-    } catch {
-      alert("Neovim cannot be started", "\(error)")
-      return
-    }
+    windows.newWindow()
+  }
 
-    do {
-      let controller = try EditorWindowController(
-        server: server, settings: settings, device: device)
-      controller.onClosed = { [weak self] closed in self?.windowClosed(closed) }
-      controller.onCloseCancelled = { [weak self] in self?.closeCancelled() }
-      controllers.append(controller)
-      controller.start(appVersion: Self.appVersion)
-    } catch {
-      server.transport.close()
-      server.child.terminate()
-      alert("NeoMac cannot draw on this Mac", "\(error)")
-    }
+  @objc func saveBuffer(_ sender: Any?) {
+    frontController?.runCommand("write")
+  }
+
+  @objc func closeBuffer(_ sender: Any?) {
+    frontController?.runCommand("confirm quit")
   }
 
   @objc func closeWindow(_ sender: Any?) {
     frontController?.requestClose()
   }
 
-  private func windowClosed(_ controller: EditorWindowController) {
-    controllers.removeAll { $0 === controller }
-    if isTerminating && controllers.isEmpty {
-      NSApp.reply(toApplicationShouldTerminate: true)
-    }
+  @objc func copySelection(_ sender: Any?) {
+    frontController?.copySelection()
   }
 
-  /// A window stayed open, so the app does not quit.
-  private func closeCancelled() {
-    if isTerminating {
-      isTerminating = false
-      NSApp.reply(toApplicationShouldTerminate: false)
-    }
+  /// Does nothing when the pasteboard holds no text.
+  @objc func pasteText(_ sender: Any?) {
+    guard let text = NSPasteboard.general.string(forType: .string) else { return }
+    frontController?.paste(text)
   }
 
-  private func alert(_ message: String, _ detail: String) {
-    let alert = NSAlert()
-    alert.alertStyle = .critical
-    alert.messageText = message
-    alert.informativeText = detail
-    alert.runModal()
+  @objc func makeFontBigger(_ sender: Any?) {
+    frontController?.makeFontBigger()
   }
 
-  // MARK: - Menu
-
-  /// A minimal menu bar. The full one, with editable key equivalents, comes in a later
-  /// phase.
-  private func makeMainMenu() -> NSMenu {
-    let mainMenu = NSMenu()
-
-    let appItem = NSMenuItem()
-    let appMenu = NSMenu()
-    appMenu.addItem(
-      withTitle: "Quit NeoMac", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    appItem.submenu = appMenu
-    mainMenu.addItem(appItem)
-
-    let fileItem = NSMenuItem()
-    let fileMenu = NSMenu(title: "File")
-    fileMenu.addItem(withTitle: "New Window", action: #selector(newWindow(_:)), keyEquivalent: "n")
-    fileMenu.addItem(
-      withTitle: "Close Window", action: #selector(closeWindow(_:)), keyEquivalent: "w")
-    fileItem.submenu = fileMenu
-    mainMenu.addItem(fileItem)
-    return mainMenu
+  @objc func makeFontSmaller(_ sender: Any?) {
+    frontController?.makeFontSmaller()
   }
+
+  @objc func resetFontSize(_ sender: Any?) {
+    frontController?.resetFontSize()
+  }
+
+  @objc func showSettings(_ sender: Any?) {
+    SettingsWindowController.shared.show(settings: settings)
+  }
+
+  /// The standard About panel, with the version of the Neovim inside the bundle.
+  @objc func showAbout(_ sender: Any?) {
+    let credits = NSAttributedString(
+      string: "Bundled Neovim: \(BundledNeovim.version ?? "not found")",
+      attributes: [
+        .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+        .foregroundColor: NSColor.secondaryLabelColor,
+      ])
+    NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+    NSApp.activate()
+  }
+
+  @objc func showAcknowledgements(_ sender: Any?) {}
+  @objc func checkForUpdates(_ sender: Any?) {}
+  @objc func openDocument(_ sender: Any?) {}
+  @objc func connectToServer(_ sender: Any?) {}
+}
+
+/// What is known about the Neovim inside the app bundle.
+enum BundledNeovim {
+  /// Its version, such as `0.12.6`, read once by running it with `--version`.
+  @MainActor static let version: String? = {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: ServerLauncher.bundledNvimPath)
+    process.arguments = ["--version"]
+    let output = Pipe()
+    process.standardOutput = output
+    process.standardError = FileHandle.nullDevice
+    process.standardInput = FileHandle.nullDevice
+    guard (try? process.run()) != nil else { return nil }
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    // The first line is "NVIM v0.12.6".
+    let firstLine = String(decoding: data, as: UTF8.self).split(separator: "\n").first ?? ""
+    return firstLine.split(separator: " ").last.map { String($0.drop { $0 == "v" }) }
+  }()
 }

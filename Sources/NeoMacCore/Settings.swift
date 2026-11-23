@@ -24,7 +24,13 @@ public struct Settings: Sendable {
     public static let appearance = "Appearance"
     public static let syncBackground = "SyncBackground"
     public static let automaticallyCheckForUpdates = "AutomaticallyCheckForUpdates"
+    public static let menuKeyEquivalents = "MenuKeyEquivalents"
+    public static let lastGridColumns = "LastGridColumns"
+    public static let lastGridRows = "LastGridRows"
   }
+
+  /// The size a new window has until one has been resized (SPEC.md WIN-3).
+  public static let defaultGridSize = (columns: 120, rows: 40)
 
   public enum OptionKey: String, Sendable, CaseIterable {
     case automatic, meta, compose
@@ -170,5 +176,31 @@ public struct Settings: Sendable {
   public var automaticallyCheckForUpdates: Bool {
     get { defaults.bool(forKey: Key.automaticallyCheckForUpdates) }
     nonmutating set { set(newValue, for: Key.automaticallyCheckForUpdates) }
+  }
+
+  /// The menu key equivalents: the defaults with the user's changes (SPEC.md MENU-2).
+  public var menuShortcuts: MenuShortcuts {
+    get {
+      MenuShortcuts(
+        overrides: defaults.dictionary(forKey: Key.menuKeyEquivalents) as? [String: String] ?? [:])
+    }
+    nonmutating set { set(newValue.overrides, for: Key.menuKeyEquivalents) }
+  }
+
+  /// The grid size new windows start at: that of the editor window most recently resized,
+  /// or 120 by 40 when none has been (SPEC.md WIN-3).
+  public var newWindowGridSize: (columns: Int, rows: Int) {
+    get {
+      let columns = defaults.integer(forKey: Key.lastGridColumns)
+      let rows = defaults.integer(forKey: Key.lastGridRows)
+      guard columns >= GridSize.minimumColumns, rows >= GridSize.minimumRows else {
+        return Self.defaultGridSize
+      }
+      return (columns, rows)
+    }
+    nonmutating set {
+      defaults.set(newValue.columns, forKey: Key.lastGridColumns)
+      defaults.set(newValue.rows, forKey: Key.lastGridRows)
+    }
   }
 }

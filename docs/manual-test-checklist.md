@@ -8,6 +8,7 @@ Format: `- [ ] REQ-ID — what to do — what must be observed`
 
 ## platform and compatibility (SPEC section 4)
 
+- [ ] PLAT-3 — `rg "import SwiftUI" App` lists only files under `App/NeoMac/Settings/` (and, once it exists, the Acknowledgements window). The app has no storyboard or nib.
 - [ ] PLAT-5 — Run `defaults write com.dshills.neomac NvimPath <path to a Neovim older than 0.12>`, then open a window — an alert states the Neovim version found, the minimum (0.12.0) and the binary's path; no editor window is left open. Afterwards `defaults delete com.dshills.neomac NvimPath`.
 - [ ] PLAT-7 — Launch NeoMac from a shell with `NVIM_APPNAME=nvim-test` set, run `:terminal`, then `env | grep NVIM_APPNAME` — it prints `NVIM_APPNAME=nvim-test`. Launch without the variable — it prints nothing.
 
@@ -82,6 +83,16 @@ Format: `- [ ] REQ-ID — what to do — what must be observed`
 
 ## windows, menus and app behaviour (SPEC section 13)
 
+- [ ] WIN-1 — Close every editor window — NeoMac keeps running with its menu bar. Click its Dock icon — a new editor window opens. Launching NeoMac while it is running does not start a second copy.
+- [ ] WIN-2 — Launch NeoMac with no files — exactly one editor window opens, and `:pwd` in it is the home directory.
+- [ ] WIN-3 — With no saved state (`defaults delete com.dshills.neomac LastGridColumns; defaults delete com.dshills.neomac LastGridRows`), File ▸ New Window opens a window of 120 columns by 40 rows (`:echo &columns &lines`). Resize one window, then File ▸ New Window — the new window has the resized window's columns and rows.
+- [ ] WIN-5 — View ▸ Enter Full Screen and back works. With two editor windows, Window ▸ Merge All Windows makes them tabs of one window; each tab is still its own Neovim (`:echo getpid()` differs), and closing one tab does not affect the other.
+- [ ] WIN-6 — `:edit` a file — its icon and name appear in the title bar (Command-click the title shows its path). Change the buffer — the close button shows the unsaved dot; `:write` clears it. `:enew`, `:help` and `:terminal` clear the icon. With two splits, `:wall` after changing the other buffer leaves the title bar on the current file. In a debug build, the log lines "neomac_buf applied … ms after the event" over a session of 50 buffer changes on a local server are all at most 100 ms. A file given on the command line shows its icon with no further action.
+- [ ] MENU-1 — Every item of the table in SPEC.md MENU-1 is in the menu bar, in the menu and with the key equivalent the table gives, and does what the table says: About shows the app's version and the bundled Neovim's; Save writes the buffer; Close closes the Neovim window (asking first when there are changes); Close Window closes the editor window; Copy is enabled only with a visual selection and puts it on the clipboard; Paste inserts the clipboard's text and does nothing when the clipboard has no text; Bigger, Smaller and Actual Size change the font size.
+- [ ] MENU-2 — In Settings ▸ Menu Shortcuts: change Save to ⌥⌘S — the menu shows it at once and it still works after relaunching. Remove Save's shortcut — ⌘S now reaches Neovim (`:nnoremap <D-s> :echo 'neovim'<CR>` runs). Try to give Copy the shortcut ⌃C — it is rejected with a message that a shortcut must include Command. Try to give Copy ⌘Q, then ⌘O — each is rejected naming the item that has it, and both items keep their shortcuts. Quit NeoMac and Settings… offer no Change or Remove.
+- [ ] MENU-3 — In a buffer with no name, File ▸ Save — Neovim shows `E32: No file name` in its message area and NeoMac shows no alert. With unsaved changes, File ▸ Close — Neovim asks, and Cancel leaves everything as it was.
+- [ ] KEY-8 (menu side) — In a debug build that logs every key-down, remove every MENU-1 key equivalent in Settings and add `:nnoremap` mappings for `<D-…>` chords that record what fired. Press Command with each letter, digit and US-layout punctuation key, with and without Shift and Option — every chord that appears in the app's log also arrives in Neovim.
+- [ ] PROC-13 — With three editor windows that each have unsaved changes, NeoMac ▸ Quit — each window asks. Answer No in the first, Cancel in the second — the first window has closed, the second and third are still open, and the app has not quit. Quit again and answer No everywhere — the app quits.
 - [ ] WIN-4 — Drag the window's corner — the grid follows in whole cells while dragging and afterwards (`:echo &columns &lines` matches what is visible). The window cannot be made smaller than 20 columns by 4 rows.
 
 ## opening files, environment and the CLI (SPEC section 14)
@@ -90,7 +101,11 @@ _No items yet._
 
 ## settings, configuration and appearance (SPEC section 15)
 
-_No items yet._
+- [ ] SET-1 — For each row of the table in SPEC.md SET-1, change the setting in the Settings window and check its "Applies" column: font, ligatures, Option keys, input-method mode, scroll animation, appearance and background sync take effect in open windows at once; Multigrid, Neovim binary and Extra Neovim arguments affect only windows opened afterwards (an open window is unchanged); every setting survives a relaunch.
+- [ ] CFG-2 — In a new window: `:autocmd NeoMac` lists only `BufEnter`, `BufFilePost`, `BufModifiedSet` and `BufWritePost`; `:lua print(vim.inspect(vim.tbl_keys(_G.NeoMac)))` lists only NeoMac's functions; `:verbose map`, `:command` and `:verbose set` show nothing set by NeoMac other than `background`.
+- [ ] CFG-3 — Run `sudo fs_usage -w -f filesys NeoMac | grep -i "$HOME/.config/nvim"` during a session that opens, edits and saves files — no access by the NeoMac process appears (accesses by the `nvim` process are expected).
+- [ ] APPR-1 — Settings ▸ General ▸ Appearance: System follows macOS when it switches between light and dark; Light and Dark force that appearance for every NeoMac window, including Settings.
+- [ ] APPR-2 — With background sync on and no `background` in the configuration, a new window in dark appearance has `:set background?` = dark, and switching macOS to light changes it to light in every open window. A configuration that sets `background=light` keeps light at startup in dark appearance. With sync off, nothing changes it; turning sync on sets it at once.
 
 ## bundling, distribution and licensing (SPEC section 16)
 
