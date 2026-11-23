@@ -1,4 +1,5 @@
 import AppKit
+import KeyInput
 import Metal
 import MsgPack
 import NeoMacCore
@@ -60,9 +61,13 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
   /// The channel closed while the attach was still in progress. The attach's own failure
   /// reports it; if the attach turns out to have succeeded, it is dealt with then.
   private var closeDuringStart: CloseReason?
+  private let settings: Settings
+  private let inputSource = InputSourceMonitor()
+  private var settingsObserver: (any NSObjectProtocol)?
 
   init(server: ServerLauncher.Server, settings: Settings, device: MTLDevice) throws {
     self.server = server
+    self.settings = settings
     let fontSet =
       FontSet(family: settings.fontFamily, size: settings.fontSize)
       ?? FontSet.systemMonospaced(size: settings.fontSize)
@@ -89,6 +94,27 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       self?.gridSizeChanged(columns: columns, rows: rows)
     }
     cursor.onChange = { [weak self] display in self?.view.setCursorDisplay(display) }
+
+    // Key handling follows the settings and the keyboard layout as they change.
+    updateKeyConfig()
+    inputSource.onChange = { [weak self] in self?.updateKeyConfig() }
+    settingsObserver = NotificationCenter.default.addObserver(
+      forName: Settings.didChangeNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.updateKeyConfig() }
+    }
+  }
+
+  /// What each Option key does now, and whether keys outside text-entry modes go to the
+  /// input method (SPEC.md KEY-6, IME-6).
+  private func updateKeyConfig() {
+    func behavior(_ setting: Settings.OptionKey) -> OptionKeyBehavior {
+      (OptionKeySetting(rawValue: setting.rawValue) ?? .automatic)
+        .behavior(inputSourceID: inputSource.inputSourceID)
+    }
+    view.keyConfig = KeyConfig(
+      leftOption: behavior(settings.leftOptionKey), rightOption: behavior(settings.rightOptionKey),
+      inputMethodInAllModes: settings.inputMethodMode == .allModes)
   }
 
   // MARK: - Starting
@@ -242,7 +268,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     case .bell:
       NSSound.beep()
     case .modeChanged(let name, _):
-      view.modeName = name
+      view.modeChanged(to: name)
     case .channelClosed(let reason):
       channelClosed(reason)
     case .optionChanged, .mouseEnabledChanged, .restart, .connect, .bufferInfo:
@@ -389,6 +415,10 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     guard state != .closed else { return }
     state = .closed
     cursor.stop()
+    if let settingsObserver {
+      NotificationCenter.default.removeObserver(settingsObserver)
+    }
+    settingsObserver = nil
     session?.events.shutDown()
     session?.close()
     window.delegate = nil

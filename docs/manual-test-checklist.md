@@ -46,13 +46,22 @@ _No items yet._
 
 ## keyboard (SPEC section 10)
 
+- [ ] KEY-1 — While composing with any input method, type further letters — nothing reaches the buffer until the composition is committed.
+- [ ] KEY-6 — US layout, both Option keys Automatic: `:nnoremap <M-x> :echo 'meta'<CR>`, press Option-X — the mapping runs. Switch to the German layout — Option-L in insert mode inserts `@`. Set Left Option to Meta and Right Option to Compose — left Option-X runs the mapping, right Option-X inserts `≈`; holding both and pressing X runs the mapping.
+- [ ] KEY-8 — While composing with an input method, press Command-W — the window's close flow starts and the input method takes no action on the key. `:nnoremap <D-j> :echo 'cmd'<CR>`, press Command-J — the mapping runs.
 - [ ] KEY-7 — With `:nnoremap <C-Tab> :echo 'ctab'<CR>` and likewise for `<C-S-Tab>`, `<C-Space>`, `<C-6>`, `<C-/>` and `<D-.>`, press each chord — each mapping runs.
 - [ ] KEY-9 — In insert mode hold `e` — it repeats at the system key-repeat rate and no accent popup appears.
 - [ ] KEY-10 — Open a 10,000-line buffer and hold `j` to the end — the cursor reaches the last line without stopping early or running on after the key is released; in Instruments the number of `KeySend` intervals equals the number of key-down events.
 
 ## text input and input methods (SPEC section 11)
 
-_No items yet._
+- [ ] IME-1 — In insert mode press Control-Command-Space and pick an emoji; then dictate a sentence (Fn twice) — each is inserted at the cursor. Typing `<` through an input method inserts `<`, not a key name.
+- [ ] IME-2 — With the Japanese Hiragana input method, type `nihon` in insert mode and do not commit — the text shows at the cursor, underlined; `:undolist` in another window of the same server shows no new entry and a `TextChangedI` autocommand has not fired. Press Return to commit — it fires once.
+- [ ] IME-3 — While composing with Japanese Hiragana, press Space and use the arrow keys — they move within the candidates and the cursor in the buffer does not move. Press Escape — the composition is cancelled by the input method.
+- [ ] IME-4 — While composing, and when opening the emoji picker — the candidate window and the picker appear at the cursor cell, in every split and after scrolling.
+- [ ] IME-5 — Korean 2-Set: type `gksrmf`, then Option-Return and choose a Hanja — the chosen text is committed. Japanese Hiragana: type `kanji`, Space, choose the second candidate, Return — that candidate is committed. Simplified Pinyin: type `nihao`, choose a candidate with a digit — it is committed. In each case exactly the chosen text appears, once.
+- [ ] IME-6 — With "Use input method in: Text-entry modes only", start composing in insert mode and press Escape — the marked text disappears, nothing is inserted, and the mode is normal. In normal mode with a CJK input method selected, `j` and `k` move the cursor without starting a composition. With "All modes", start composing in normal mode — the composition survives a mode change.
+- [ ] IME-7 — US layout, Option key set to Compose: in insert mode press Option-E then E — `é` is inserted. Option-U then O — `ö`.
 
 ## mouse and trackpad (SPEC section 12)
 

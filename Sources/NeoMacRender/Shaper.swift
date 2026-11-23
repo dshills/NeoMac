@@ -11,6 +11,12 @@ struct ShapedGlyph {
   var y: CGFloat
 }
 
+/// A shaped run: its glyphs, and the width Core Text gives it.
+struct ShapedRun {
+  var glyphs: [ShapedGlyph]
+  var advance: CGFloat
+}
+
 /// Turns the text of a run of cells into positioned glyphs with Core Text, and remembers
 /// the results. In this phase a run is the text of one cell.
 ///
@@ -28,8 +34,8 @@ final class Shaper {
   private let faces: [CTFont]
   private var fonts: [CTFont] = []
   private var fontIDs: [String: Int] = [:]
-  private var current: [Key: [ShapedGlyph]] = [:]
-  private var previous: [Key: [ShapedGlyph]] = [:]
+  private var current: [Key: ShapedRun] = [:]
+  private var previous: [Key: ShapedRun] = [:]
 
   /// How many runs Core Text has shaped, for tests.
   private(set) var shapeCount = 0
@@ -55,6 +61,11 @@ final class Shaper {
   }
 
   func shape(_ text: String, face: FontFace) -> [ShapedGlyph] {
+    run(text, face: face).glyphs
+  }
+
+  /// The glyphs of a run and how far it advances the pen, in pixels.
+  func run(_ text: String, face: FontFace) -> ShapedRun {
     let key = Key(text: text, face: face)
     if let known = current[key] { return known }
     if current.count >= capacity / 2 {
@@ -66,7 +77,7 @@ final class Shaper {
     return shaped
   }
 
-  private func shapeWithCoreText(_ text: String, face: FontFace) -> [ShapedGlyph] {
+  private func shapeWithCoreText(_ text: String, face: FontFace) -> ShapedRun {
     shapeCount += 1
     let attributes: [CFString: Any] = [
       kCTFontAttributeName: faces[face.rawValue],
@@ -74,7 +85,7 @@ final class Shaper {
     ]
     guard
       let string = CFAttributedStringCreate(nil, text as CFString, attributes as CFDictionary)
-    else { return [] }
+    else { return ShapedRun(glyphs: [], advance: 0) }
     let line = CTLineCreateWithAttributedString(string)
     var shaped: [ShapedGlyph] = []
     for run in CTLineGetGlyphRuns(line) as! [CTRun] {
@@ -96,7 +107,8 @@ final class Shaper {
             fontID: id, glyph: glyphs[index], x: positions[index].x, y: positions[index].y))
       }
     }
-    return shaped
+    let advance = CTLineGetTypographicBounds(line, nil, nil, nil)
+    return ShapedRun(glyphs: shaped, advance: CGFloat(advance))
   }
 
   private func fontID(for font: CTFont) -> Int {

@@ -313,8 +313,8 @@ These block Phase 11 only. Every earlier phase proceeds without them.
 
 **Files to create or modify**
 - `App/NeoMac/Editor/EditorView+TextInput.swift` — `NSTextInputClient` conformance: `insertText`, `setMarkedText`, `unmarkText`, `hasMarkedText`, `markedRange`, `selectedRange`, `attributedSubstring(forProposedRange:actualRange:)`, `firstRect(forCharacterRange:actualRange:)`, `characterIndex(for:)`, `validAttributesForMarkedText`, `doCommand(by:)`.
-- `App/NeoMac/Editor/MarkedTextState.swift` — marked string, selected sub-range, anchor cell.
-- `Sources/NeoMacRender/MarkedTextLayer.swift` — draws marked text over the grid from the cursor cell, underlined, with the selected sub-range in a thicker underline (IME-2).
+- `Sources/KeyInput/MarkedTextState.swift` (in the package so it can be unit-tested, decision D5) — marked string and selected sub-range, with the range arithmetic the input client answers from, and `InputEventBuffer`, which implements the one-input-per-key-down rule below. The anchor cell is the cursor cell of the frame last shown, kept by the view.
+- `Sources/NeoMacRender/MarkedTextLayer.swift` — the `MarkedText` value the renderer draws over the grid from the cursor cell, underlined, with the selected sub-range in a thicker underline (IME-2). Marked text is not on Neovim's screen, so its cell widths are decided here: two cells for East Asian wide and fullwidth characters and for emoji, by Unicode range, one otherwise. The cursor is not drawn while marked text covers its cell.
 - `Sources/KeyInput/KeyTranslator.swift` — add Option configuration (left, right: Automatic, Meta, Compose), the both-held rule, and the "Use input method in" gate (KEY-2 b and d, KEY-6).
 - `App/NeoMac/Support/InputSourceMonitor.swift` — current keyboard layout input source id via Text Input Sources; observes `kTISNotifySelectedKeyboardInputSourceChanged` (KEY-6 Automatic).
 - `Sources/KeyInput/DoCommandMap.swift` — maps selectors passed to `doCommand(by:)` (`insertNewline:`, `deleteBackward:`, `moveLeft:`, `cancelOperation:`, `insertTab:`, …) to Neovim key names.

@@ -57,6 +57,37 @@
         guard controller.state == .attached else { finish(1) }
 
         controller.sendForSelfTest("iHello from NeoMac<Esc>")
+
+        // Real key-down events through the view: "o" in normal mode is a direct key
+        // (by default the input method is used in text-entry modes only), then "k", "e",
+        // "y" and Shift-1 in insert mode go through the text input system, and Escape is
+        // a named key.
+        let view = controller.view
+        @MainActor func press(_ keyCode: UInt16, _ characters: String, shift: Bool = false) {
+          guard
+            let event = NSEvent.keyEvent(
+              with: .keyDown, location: .zero, modifierFlags: shift ? .shift : [],
+              timestamp: ProcessInfo.processInfo.systemUptime,
+              windowNumber: view.window?.windowNumber ?? 0,
+              context: nil, characters: characters,
+              charactersIgnoringModifiers: characters.lowercased(), isARepeat: false,
+              keyCode: keyCode)
+          else { return }
+          view.keyDown(with: event)
+        }
+        let sentBefore = view.keysSent
+        press(0x1f, "o")
+        // Insert mode has to be current before the next keys are routed.
+        await wait { view.modeName == "insert" }
+        report.append("mode after o: \(view.modeName)")
+        press(0x28, "k")
+        press(0x0e, "e")
+        press(0x10, "y")
+        press(0x12, "!", shift: true)
+        press(0x35, "\u{1b}")
+        report.append("inputs sent for 6 key-downs: \(view.keysSent - sentBefore)")
+        await wait { view.modeName == "normal" }
+
         controller.sendForSelfTest(":set title titlestring=self-test<CR>")
         // The title arriving shows the round trip is complete; then let the frame settle.
         await wait { controller.window.title == "self-test" }
@@ -71,6 +102,12 @@
         report.append("grid size: \(controller.view.fittingGridSize)")
         report.append("scale: \(controller.view.renderer.scale)")
         report.append("cell: \(controller.view.renderer.metrics)")
+        if let grid = view.shownSnapshot?.grid(1) {
+          for row in 0..<min(2, grid.height) {
+            let text = grid.rows[row].map(\.text).joined()
+            report.append("row \(row): \(text.trimmingCharacters(in: .whitespaces))")
+          }
+        }
         report.append("frame written: \(writeFrame(of: controller, to: directory + "/frame.png"))")
 
         controller.sendForSelfTest(":q!<CR>")

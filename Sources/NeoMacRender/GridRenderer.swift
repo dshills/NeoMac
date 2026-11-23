@@ -105,6 +105,13 @@ public final class GridRenderer {
     }
   }
 
+  /// Text an input method is composing, drawn over the grid from the cursor cell.
+  public var markedText: MarkedText? {
+    didSet {
+      if markedText != oldValue { needsDisplay = true }
+    }
+  }
+
   /// True when something has changed that the next frame must show (SPEC.md REND-12).
   /// Set by `setSnapshot`, `setScale` and `setFont`; cleared by drawing.
   public private(set) var needsDisplay = false
@@ -383,7 +390,10 @@ public final class GridRenderer {
       gridCaches[grid.id] = cache
       prepared.append(result)
     }
-    if let cursor = cursorLayer(snapshot) {
+    // Text being composed covers the cursor cell, so the cursor is not drawn under it.
+    if let marked = markedTextLayer(snapshot) {
+      prepared.append(marked)
+    } else if let cursor = cursorLayer(snapshot) {
       prepared.append(cursor)
     }
     return prepared
@@ -432,6 +442,51 @@ public final class GridRenderer {
           uvSize: SIMD2(Float(entry.width), Float(entry.height)), color: color,
           kind: entry.isColor ? QuadInstance.colorGlyph : QuadInstance.coverageGlyph))
     }
+  }
+
+  /// The quads that draw the text being composed (SPEC.md IME-2): each character on the
+  /// default background, underlined, from the cursor cell rightwards to the end of the row.
+  /// The part the input method has selected has a thicker underline.
+  private func markedTextLayer(_ snapshot: FrameSnapshot) -> PreparedGrid? {
+    guard let markedText, !markedText.text.isEmpty, let cursor = snapshot.cursor,
+      let grid = snapshot.grid(cursor.grid), cursor.row < grid.height, cursor.col < grid.width
+    else { return nil }
+    let layout = snapshot.layouts[grid.id]
+    guard layout?.isHidden != true else { return nil }
+
+    let cellWidth = Float(metrics.cellWidth)
+    let cellHeight = Float(metrics.cellHeight)
+    var layer = PreparedGrid(
+      offset: SIMD2(Float(layout?.col ?? 0) * cellWidth, Float(layout?.row ?? 0) * cellHeight))
+    let foreground = Self.color(snapshot.defaultColors.foreground)
+    let background = Self.color(snapshot.defaultColors.background)
+    let top = Float(cursor.row) * cellHeight
+    let thickness = Float(metrics.lineThickness)
+
+    var col = cursor.col
+    for (index, character) in markedText.text.enumerated() {
+      let text = String(character)
+      let cells = MarkedText.cellWidth(of: character)
+      guard col + cells <= grid.width else { break }
+      let left = Float(col) * cellWidth
+      let width = Float(cells) * cellWidth
+      layer.solid.append(
+        QuadInstance(
+          origin: SIMD2(left, top), size: SIMD2(width, cellHeight), color: background,
+          kind: QuadInstance.solid))
+      appendGlyphs(
+        of: Cell(text: text, hl: 0), attributes: .plain, left: left, top: top,
+        color: foreground, to: &layer.glyphs)
+      let isSelected = markedText.selectedCharacters?.contains(index) == true
+      let height = isSelected ? thickness * 2 : thickness
+      let lineTop = min(Float(metrics.underlineTop), cellHeight - height)
+      layer.decorations.append(
+        QuadInstance(
+          origin: SIMD2(left, top + lineTop), size: SIMD2(width, height), color: foreground,
+          kind: QuadInstance.solid))
+      col += cells
+    }
+    return layer
   }
 
   /// The quads that draw the cursor, as a layer over its grid (SPEC.md REND-9, REND-11).

@@ -22,9 +22,19 @@ final class EditorView: NSView {
   /// Called when the number of whole cells that fit the view changes.
   var onGridSizeChange: ((_ columns: Int, _ rows: Int) -> Void)?
 
-  /// The current mode's name, for key translation.
-  var modeName = "normal"
+  /// The current mode's name, for key translation. Changed through `modeChanged(to:)`.
+  private(set) var modeName = "normal"
   var keyConfig = KeyConfig()
+
+  /// The text an input method is composing, if any (SPEC.md IME-2).
+  var marked = MarkedTextState()
+  /// Collects what the text input system produces during one key-down (SPEC.md KEY-10).
+  var inputBuffer = InputEventBuffer()
+  /// The cursor's cell in the view, from the frame last shown, for placing input-method
+  /// windows (SPEC.md IME-4).
+  private(set) var cursorCell: (row: Int, col: Int)?
+  /// The frame last given to the view.
+  private(set) var shownSnapshot: FrameSnapshot?
 
   private let metalLayer = CAMetalLayer()
   private var displayLink: CADisplayLink?
@@ -131,6 +141,13 @@ final class EditorView: NSView {
   /// Gives the view the state its next frame is to show.
   func show(_ snapshot: FrameSnapshot) {
     renderer.setSnapshot(snapshot)
+    shownSnapshot = snapshot
+    if let cursor = snapshot.cursor {
+      let layout = snapshot.layouts[cursor.grid]
+      cursorCell = (cursor.row + (layout?.row ?? 0), cursor.col + (layout?.col ?? 0))
+    } else {
+      cursorCell = nil
+    }
     let background = snapshot.defaultColors.background
     metalLayer.backgroundColor = CGColor(
       srgbRed: CGFloat(background.red) / 255, green: CGFloat(background.green) / 255,
@@ -200,20 +217,48 @@ final class EditorView: NSView {
     handleKeyDown(event)
   }
 
-  /// Every key-down that results in input produces exactly one `nvim_input`, in the order
-  /// the events arrived (SPEC.md KEY-10).
+  /// Routes one key-down (SPEC.md KEY-2, KEY-8, IME-3). Every key-down that results in
+  /// input produces exactly one `nvim_input`, in the order the events arrived (KEY-10).
   private func handleKeyDown(_ event: NSEvent) {
     let keySend = Signposts.signposter.beginInterval(Signposts.keySend)
-    let action = KeyTranslator.translate(
-      keyEvent(from: event), config: keyConfig, mode: modeName, layout: layout)
-    switch action {
-    case .send(let text):
+    defer { Signposts.signposter.endInterval(Signposts.keySend, keySend) }
+    let key = keyEvent(from: event)
+
+    // A Command chord is never offered to the input method, composing or not.
+    if key.modifiers.contains(.command) {
+      if case .send(let text) = KeyTranslator.translate(
+        key, config: keyConfig, mode: modeName, layout: layout)
+      {
+        send(text)
+      }
+      return
+    }
+    // While text is being composed, the input method sees every key first.
+    if marked.hasMarkedText {
+      offerToInputSystem(event)
+      return
+    }
+    switch KeyTranslator.translate(key, config: keyConfig, mode: modeName, layout: layout) {
+    case .send(let text): send(text)
+    case .textInput: offerToInputSystem(event)
+    }
+  }
+
+  /// Hands a key-down to the text input system, which calls back into `insertText`,
+  /// `setMarkedText` or `doCommand(by:)`. Whatever those produce is sent as one input.
+  private func offerToInputSystem(_ event: NSEvent) {
+    inputBuffer.beginEvent()
+    interpretKeyEvents([event])
+    if let text = inputBuffer.endEvent() {
       send(text)
-      Signposts.signposter.endInterval(Signposts.keySend, keySend)
-    case .textInput:
-      Signposts.signposter.endInterval(Signposts.keySend, keySend)
-      // The text input system calls back into `insertText` or `doCommand(by:)`.
-      interpretKeyEvents([event])
+    }
+  }
+
+  /// Takes input from the text input system: kept until the key-down being handled ends,
+  /// or sent at once when there is none (the emoji picker, dictation).
+  func deliver(_ input: String) {
+    if let text = inputBuffer.add(input) {
+      send(text)
     }
   }
 
@@ -224,15 +269,26 @@ final class EditorView: NSView {
     onInput?(text)
   }
 
-  override func insertText(_ insertString: Any) {
-    let text = (insertString as? String) ?? (insertString as? NSAttributedString)?.string ?? ""
-    guard !text.isEmpty else { return }
-    send(KeyTranslator.escapeText(text))
+  /// The mode changed. Called for every mode change in order, so a pass through a mode
+  /// that is not a text-entry mode is seen even when another change follows at once.
+  func modeChanged(to mode: String) {
+    modeName = mode
+    if marked.isDiscarded(
+      byChangeTo: mode, inputMethodInAllModes: keyConfig.inputMethodInAllModes)
+    {
+      // The marked text is dropped, not sent (SPEC.md IME-6).
+      inputContext?.discardMarkedText()
+      marked.clear()
+      markedTextChanged()
+    }
   }
 
-  override func doCommand(by selector: Selector) {
-    // Keys with a name are sent directly and never get here. Anything else the text
-    // system turns into a command has no meaning for Neovim.
+  /// Shows the marked text as it now is.
+  func markedTextChanged() {
+    renderer.markedText =
+      marked.hasMarkedText
+      ? MarkedText(text: marked.text, selectedCharacters: marked.selectedCharacters) : nil
+    requestFrame()
   }
 
   /// Chords AppKit would otherwise keep: Command chords, which belong to a menu item when

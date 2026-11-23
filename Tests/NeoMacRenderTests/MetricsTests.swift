@@ -96,3 +96,17 @@ import Testing
     CellMetrics(fontSet: fonts, linespace: 3, scale: 2).cellHeight
       > CellMetrics(fontSet: fonts, linespace: 0, scale: 2).cellHeight)
 }
+
+@Test func charactersBeingComposedTakeTheCellsNeovimWillGiveThem() {
+  for character in "aé1 -~Ωж" {
+    #expect(MarkedText.cellWidth(of: character) == 1, "\(character)")
+  }
+  for character in "한글日本語あア中文，！😀👍🇯🇵" {
+    #expect(MarkedText.cellWidth(of: character) == 2, "\(character)")
+  }
+  // A text-presentation symbol is narrow until the emoji variation selector follows it.
+  #expect(MarkedText.cellWidth(of: "\u{2764}") == 1)
+  #expect(MarkedText.cellWidth(of: "\u{2764}\u{fe0f}") == 2)
+  // A base letter with combining marks is one cell.
+  #expect(MarkedText.cellWidth(of: "e\u{0301}") == 1)
+}

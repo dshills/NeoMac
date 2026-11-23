@@ -700,3 +700,105 @@ struct CursorRenderTests {
         == stage.metrics.cellWidth * stage.metrics.cellHeight)
   }
 }
+
+// MARK: - Marked text (IME-2)
+
+@Suite(.enabled(if: metalDevice != nil, "no Metal device"))
+struct MarkedTextRenderTests {
+  /// A 10 x 2 grid of X on white, with the cursor at row 0, column 2.
+  private func snapshot() throws -> FrameSnapshot {
+    var model = Model()
+    try model.resize(columns: 10, rows: 2)
+    try model.colors(foreground: 0x000000, background: 0xffffff)
+    try model.put("XXXXXXXXXX", row: 0)
+    try model.put("XXXXXXXXXX", row: 1)
+    try model.redraw(["grid_cursor_goto", [1, 0, 2]])
+    return try model.snapshot()
+  }
+
+  /// The rows of a cell's underline band that are solid black across the whole cell.
+  private func underlineRows(_ image: Image, _ stage: Stage, col: Int) -> [Int] {
+    stage.y(0).filter { y in stage.x(col).allSatisfy { image[$0, y] == black } }
+  }
+
+  @Test func markedTextIsDrawnOverTheGridFromTheCursorUnderlined() throws {
+    let stage = try Stage(columns: 10, rows: 2)
+    let plain = try stage.render(try snapshot())
+
+    stage.renderer.markedText = MarkedText(text: "ab")
+    #expect(stage.renderer.needsDisplay)
+    let image = try stage.render(try snapshot())
+    let metrics = stage.metrics
+
+    // Two cells from the cursor are underlined at the underline position.
+    for col in [2, 3] {
+      #expect(underlineRows(image, stage, col: col) == [metrics.underlineTop])
+    }
+    // The cells before and after, and the other row, are exactly as they were.
+    for y in 0..<image.height {
+      for x in 0..<image.width where !(stage.x(2, span: 2).contains(x) && stage.y(0).contains(y)) {
+        if image[x, y] != plain[x, y] {
+          Issue.record("pixel \(x),\(y) changed outside the marked text")
+          return
+        }
+      }
+    }
+    // What the grid held under it is covered: the cells show "ab", not "XX".
+    var differs = false
+    for y in stage.y(0) {
+      for x in stage.x(2, span: 2) where image[x, y] != plain[x, y] { differs = true }
+    }
+    #expect(differs)
+
+    // Removing it puts the grid back.
+    stage.renderer.markedText = nil
+    #expect(stage.renderer.needsDisplay)
+    #expect(try stage.render(try snapshot()) == plain)
+  }
+
+  @Test func theSelectedPartHasAThickerUnderline() throws {
+    let stage = try Stage(columns: 10, rows: 2)
+    stage.renderer.markedText = MarkedText(text: "abc", selectedCharacters: 1..<2)
+    let image = try stage.render(try snapshot())
+    let metrics = stage.metrics
+    #expect(underlineRows(image, stage, col: 2).count == metrics.lineThickness)
+    #expect(underlineRows(image, stage, col: 3).count == 2 * metrics.lineThickness)
+    #expect(underlineRows(image, stage, col: 4).count == metrics.lineThickness)
+  }
+
+  @Test func wideCharactersTakeTwoCellsAndTextStopsAtTheEndOfTheRow() throws {
+    let stage = try Stage(columns: 10, rows: 2)
+    stage.renderer.markedText = MarkedText(text: "한글")
+    var image = try stage.render(try snapshot())
+    // Two double-width characters: columns 2 to 5.
+    for col in 2...5 {
+      #expect(underlineRows(image, stage, col: col) == [stage.metrics.underlineTop])
+    }
+    #expect(underlineRows(image, stage, col: 6).isEmpty)
+
+    // Six wide characters from column 2 would need twelve cells; only four fit.
+    stage.renderer.markedText = MarkedText(text: "가나다라마바")
+    image = try stage.render(try snapshot())
+    for col in 2...9 {
+      #expect(underlineRows(image, stage, col: col) == [stage.metrics.underlineTop])
+    }
+    // Nothing spills onto the next row.
+    let plain = try Stage(columns: 10, rows: 2).render(try snapshot())
+    for y in stage.y(1) {
+      for x in 0..<image.width where image[x, y] != plain[x, y] {
+        Issue.record("marked text spilled onto the next row at \(x),\(y)")
+        return
+      }
+    }
+  }
+
+  @Test func theCursorIsNotDrawnUnderMarkedText() throws {
+    let stage = try Stage(columns: 10, rows: 2)
+    let withCursor = try stage.render(try snapshot())
+    // The block cursor at column 2 is black with a white X.
+    #expect(withCursor[stage.x(2).lowerBound, 0] == black)
+    stage.renderer.markedText = MarkedText(text: "a")
+    let composing = try stage.render(try snapshot())
+    #expect(composing[stage.x(2).lowerBound, 0] == white)
+  }
+}
