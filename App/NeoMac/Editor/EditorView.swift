@@ -139,7 +139,44 @@ final class EditorView: NSView {
       gridSize = fitting
       onGridSizeChange?(fitting.columns, fitting.rows)
     }
+    if inLiveResize {
+      renderer.setNeedsDisplay()
+      drawForLiveResize()
+    } else {
+      requestFrame()
+    }
+  }
+
+  /// Changes the font and linespace. The cell size changes with them; the window keeps
+  /// its size, and the new number of cells that fit is reported (SPEC.md FONT-6).
+  func setFont(_ fontSet: FontSet, linespace: CGFloat) {
+    renderer.setFont(fontSet, linespace: linespace)
+    updateBacking()
+  }
+
+  override func viewWillStartLiveResize() {
+    super.viewWillStartLiveResize()
+    // While the window is being dragged, each frame is committed with the resize itself,
+    // so the content never lags the window's edge (SPEC.md REND-13).
+    metalLayer.presentsWithTransaction = true
+  }
+
+  override func viewDidEndLiveResize() {
+    super.viewDidEndLiveResize()
+    metalLayer.presentsWithTransaction = false
     requestFrame()
+  }
+
+  /// Draws now rather than at the next display refresh, as part of the current layout.
+  private func drawForLiveResize() {
+    guard renderer.needsDisplay, metalLayer.drawableSize.width >= 1,
+      let drawable = metalLayer.nextDrawable(),
+      let commandBuffer = renderer.makeCommandBuffer()
+    else { return }
+    renderer.encode(into: drawable.texture, commandBuffer: commandBuffer)
+    commandBuffer.commit()
+    commandBuffer.waitUntilScheduled()
+    drawable.present()
   }
 
   // MARK: - Drawing

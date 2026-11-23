@@ -99,6 +99,16 @@ public final class GridRenderer {
   private var basis: CacheBasis?
   private var gridCaches: [Int: GridCache] = [:]
 
+  /// Whether ligatures form across adjacent cells with one highlight (SPEC.md REND-7).
+  public var ligatures = true {
+    didSet {
+      if ligatures != oldValue {
+        gridCaches.removeAll()
+        needsDisplay = true
+      }
+    }
+  }
+
   /// The scroll animation's length in seconds; zero turns it off (SPEC.md REND-14).
   public var scrollAnimationDuration: Double {
     get { animator.duration }
@@ -201,6 +211,12 @@ public final class GridRenderer {
   }
 
   // MARK: - Inputs
+
+  /// Asks for a frame although nothing the renderer knows of changed: the target did, for
+  /// example its size.
+  public func setNeedsDisplay() {
+    needsDisplay = true
+  }
 
   /// Gives the renderer the state the next frame is to show.
   public func setSnapshot(_ snapshot: FrameSnapshot) {
@@ -460,6 +476,34 @@ public final class GridRenderer {
     return prepared
   }
 
+  /// Adds the quads for several adjacent cells shaped as one run. Each glyph is placed
+  /// from its own cell's left edge, so a long run stays on the cell grid; a ligature's
+  /// glyph reaches over its neighbouring cells by its own drawing.
+  private func appendRun(
+    _ cells: ArraySlice<Cell>, attributes: HighlightAttributes, left: Float, top: Float,
+    color: SIMD4<Float>, to glyphs: inout [Int: [QuadInstance]]
+  ) {
+    let face = FontFace(bold: attributes.bold, italic: attributes.italic)
+    let slant = fontSet.needsSyntheticSlant(face)
+    let cellWidth = Float(metrics.cellWidth)
+    for glyph in shaper.run(cells.map(\.text), face: face, ligatures: true).glyphs {
+      let key = GlyphKey(fontID: glyph.fontID, glyph: glyph.glyph, slant: slant)
+      let entry = atlas.entry(for: key) {
+        Rasterizer.rasterize(glyph: glyph.glyph, font: shaper.font(glyph.fontID), slant: slant)
+      }
+      guard let entry else { continue }
+      let x =
+        left + Float(glyph.cell) * cellWidth + Float(glyph.x.rounded()) + Float(entry.left)
+      let y = top + Float(metrics.baseline) - Float(glyph.y.rounded()) - Float(entry.top)
+      glyphs[entry.page, default: []].append(
+        QuadInstance(
+          origin: SIMD2(x, y), size: SIMD2(Float(entry.width), Float(entry.height)),
+          uvOrigin: SIMD2(Float(entry.x), Float(entry.y)),
+          uvSize: SIMD2(Float(entry.width), Float(entry.height)), color: color,
+          kind: entry.isColor ? QuadInstance.colorGlyph : QuadInstance.coverageGlyph))
+    }
+  }
+
   /// The scrolling region of a grid, drawn `offsetRows` rows away from its place.
   private func scrollLayer(
     _ grid: Grid, cache: GridCache, layout: WindowLayout?, origin: SIMD2<Float>,
@@ -527,6 +571,26 @@ public final class GridRenderer {
     color: SIMD4<Float>, to glyphs: inout [Int: [QuadInstance]]
   ) {
     guard !cell.text.isEmpty && cell.text != " " else { return }
+    // Box drawing, block elements and Powerline separators are drawn from geometry that
+    // fills the cell exactly, never from the font (SPEC.md REND-8).
+    let scalars = cell.text.unicodeScalars
+    if scalars.count == 1, let scalar = scalars.first, BoxDrawing.handles(scalar.value) {
+      let key = GlyphKey(
+        fontID: -1, glyph: CGGlyph(truncatingIfNeeded: scalar.value), slant: false)
+      let entry = atlas.entry(for: key) {
+        BoxDrawing.bitmap(
+          codePoint: scalar.value, width: metrics.cellWidth, height: metrics.cellHeight)
+      }
+      if let entry {
+        glyphs[entry.page, default: []].append(
+          QuadInstance(
+            origin: SIMD2(left, top), size: SIMD2(Float(entry.width), Float(entry.height)),
+            uvOrigin: SIMD2(Float(entry.x), Float(entry.y)),
+            uvSize: SIMD2(Float(entry.width), Float(entry.height)), color: color,
+            kind: QuadInstance.coverageGlyph))
+      }
+      return
+    }
     let face = FontFace(bold: attributes.bold, italic: attributes.italic)
     let slant = fontSet.needsSyntheticSlant(face)
     for glyph in shaper.shape(cell.text, face: face) {
@@ -710,8 +774,27 @@ public final class GridRenderer {
     }
     endRun(at: cells.count)
 
+    /// Whether a cell can be shaped together with its neighbours: it holds a character of
+    /// one cell's width that is drawn from the font. A space ends a run (no font in use
+    /// forms a ligature across one, and words are what recur, so runs without spaces are
+    /// found again in the cache far more often); so does a double-width character, whose
+    /// glyph is placed by its own cell.
+    func isRunnable(_ col: Int) -> Bool {
+      let text = cells[col].text
+      guard !text.isEmpty, text != " " else { return false }
+      if col + 1 < cells.count && cells[col + 1].text.isEmpty { return false }
+      if text.unicodeScalars.count == 1, let scalar = text.unicodeScalars.first,
+        BoxDrawing.handles(scalar.value)
+      {
+        return false
+      }
+      return true
+    }
+
     // Glyphs and decorations, cell by cell.
     lastHL = nil
+    /// Cells before this column already have their glyphs, as part of a run.
+    var glyphsDoneUntil = 0
     for (col, cell) in cells.enumerated() {
       if cell.hl != lastHL {
         lastHL = cell.hl
@@ -720,11 +803,27 @@ public final class GridRenderer {
       let cellLeft = Float(col) * cellWidth
       let foreground = Self.color(resolve(attributes).foreground)
 
-      // An empty cell is the right half of a double-width character: the glyph of the cell
-      // before it already covers it (SPEC.md GRID-4).
-      appendGlyphs(
-        of: cell, attributes: attributes, left: cellLeft, top: rowTop, color: foreground,
-        to: &built.glyphs)
+      if col >= glyphsDoneUntil {
+        // With ligatures on, adjacent cells with the same highlight id are shaped
+        // together, so the font can form a ligature across them; cells with different
+        // ids never are (SPEC.md REND-7).
+        var end = col + 1
+        if ligatures && isRunnable(col) {
+          while end < cells.count && cells[end].hl == cell.hl && isRunnable(end) { end += 1 }
+        }
+        if end - col >= 2 {
+          appendRun(
+            cells[col..<end], attributes: attributes, left: cellLeft, top: rowTop,
+            color: foreground, to: &built.glyphs)
+        } else {
+          // An empty cell is the right half of a double-width character: the glyph of
+          // the cell before it already covers it (SPEC.md GRID-4).
+          appendGlyphs(
+            of: cell, attributes: attributes, left: cellLeft, top: rowTop, color: foreground,
+            to: &built.glyphs)
+        }
+        glyphsDoneUntil = end
+      }
 
       // Underlines take the special colour, or the foreground when there is none.
       if attributes.underline != .none {

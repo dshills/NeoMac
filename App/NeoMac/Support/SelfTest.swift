@@ -11,7 +11,7 @@
   ///
   /// Started with `NEOMAC_SELF_TEST=<directory>` in the environment, the app types into its
   /// first window, writes what it then shows to `<directory>/frame.png` and a few facts to
-  /// `<directory>/report.txt`, quits Neovim with `:q!`, and exits when the window has closed.
+  /// `<directory>/report.txt`, quits Neovim with `:qa!`, and exits when the window has closed.
   ///
   /// It types keys, so it must never meet a real configuration: a self-test launch always
   /// starts Neovim with `serverArguments`, whatever the settings say.
@@ -116,6 +116,28 @@
         }
         report.append("grids: \(view.shownSnapshot?.grids.map(\.id).sorted() ?? [])")
 
+        // A split (its separator is drawn from geometry) and a font change through
+        // guifont, which must change the grid's size while the window keeps its own.
+        let gridBefore = view.fittingGridSize
+        let frameBefore = controller.window.frame
+        controller.sendForSelfTest(":vsplit<CR>:set guifont=Menlo:h15<CR>")
+        await wait { view.fittingGridSize != gridBefore }
+        report.append(
+          "font after guifont=Menlo:h15: \(view.renderer.fontSet.familyName) \(view.renderer.fontSet.size)"
+        )
+        report.append("grid before and after: \(gridBefore) -> \(view.fittingGridSize)")
+        report.append("window frame unchanged: \(controller.window.frame == frameBefore)")
+        await wait {
+          guard let snapshot = view.shownSnapshot, let size = Compositor.screenSize(snapshot) else {
+            return false
+          }
+          return size.columns == view.fittingGridSize.columns
+            && size.rows == view.fittingGridSize.rows
+        }
+        if let snapshot = view.shownSnapshot, let size = Compositor.screenSize(snapshot) {
+          report.append("neovim's screen: \(size.columns) x \(size.rows)")
+        }
+
         controller.sendForSelfTest(":set title titlestring=self-test<CR>")
         // The title arriving shows the round trip is complete; then let the frame settle.
         await wait { controller.window.title == "self-test" }
@@ -140,9 +162,9 @@
         }
         report.append("frame written: \(writeFrame(of: controller, to: directory + "/frame.png"))")
 
-        controller.sendForSelfTest(":q!<CR>")
+        controller.sendForSelfTest(":qa!<CR>")
         await wait { controller.state == .closed }
-        report.append("state after :q!: \(controller.state)")
+        report.append("state after :qa!: \(controller.state)")
         report.append("windows left: \(NSApp.windows.filter(\.isVisible).count)")
         finish(controller.state == .closed ? 0 : 1)
       }

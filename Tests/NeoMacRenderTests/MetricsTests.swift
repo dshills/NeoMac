@@ -110,3 +110,118 @@ import Testing
   // A base letter with combining marks is one cell.
   #expect(MarkedText.cellWidth(of: "e\u{0301}") == 1)
 }
+
+// MARK: - Font selection (FONT-2 to FONT-5)
+
+@Test func theSettingsFontIsUsedUntilGuifontOverridesIt() {
+  var selection = FontSelection(settingsFamily: "", settingsSize: 13)
+  #expect(selection.fontSet.familyName == FontSet.systemMonospaced().familyName)
+  #expect(selection.size == 13)
+
+  #expect(selection.setGuifont("Menlo:h16") == .changed)
+  #expect(selection.fontSet.familyName == "Menlo")
+  #expect(selection.fontSet.size == 16)
+  // The same value again changes nothing.
+  #expect(selection.setGuifont("Menlo:h16") == .unchanged)
+  // An entry with no size takes the Settings size.
+  #expect(selection.setGuifont("Monaco") == .changed)
+  #expect(selection.fontSet.familyName == "Monaco")
+  #expect(selection.fontSet.size == 13)
+  // Emptying guifont gives the Settings font back.
+  #expect(selection.setGuifont("") == .changed)
+  #expect(selection.fontSet.familyName == FontSet.systemMonospaced().familyName)
+}
+
+@Test func theFirstInstalledEntryOfGuifontIsUsed() {
+  var selection = FontSelection(settingsFamily: "", settingsSize: 13)
+  #expect(selection.setGuifont("No_Such_Font:h20,Menlo:h15,Monaco:h9") == .changed)
+  #expect(selection.fontSet.familyName == "Menlo")
+  #expect(selection.fontSet.size == 15)
+  #expect(FontSelection.isInstalled("Menlo"))
+  #expect(FontSelection.isInstalled("menlo"))
+  #expect(!FontSelection.isInstalled("No Such Font"))
+}
+
+@Test func whenNoEntryIsInstalledTheFontInUseIsKeptAndAMessageIsGiven() {
+  var selection = FontSelection(settingsFamily: "", settingsSize: 13)
+  _ = selection.setGuifont("Menlo:h16")
+  let outcome = selection.setGuifont("NoSuchFont:h14,Another_Missing")
+  guard case .unavailable(let message) = outcome else {
+    Issue.record("expected the fonts to be reported as unavailable, got \(outcome)")
+    return
+  }
+  #expect(message.contains("NoSuchFont"))
+  #expect(message.contains("Another Missing"))
+  // Still Menlo at 16.
+  #expect(selection.fontSet.familyName == "Menlo")
+  #expect(selection.fontSet.size == 16)
+  // A malformed entry is unavailable too.
+  #expect(selection.setGuifont("Menlo:hbig") != .changed)
+  #expect(selection.fontSet.size == 16)
+}
+
+@Test func guifontCanAskForBoldOrItalic() throws {
+  var selection = FontSelection(settingsFamily: "", settingsSize: 13)
+  #expect(selection.setGuifont("Menlo:h13:b") == .changed)
+  #expect(CTFontGetSymbolicTraits(selection.fontSet.font(.regular)).contains(.traitBold))
+  #expect(selection.setGuifont("Menlo:h13:i") == .changed)
+  let traits = CTFontGetSymbolicTraits(selection.fontSet.font(.regular))
+  #expect(traits.contains(.traitItalic) && !traits.contains(.traitBold))
+  #expect(
+    CTFontGetSymbolicTraits(selection.fontSet.font(.bold)).contains([.traitBold, .traitItalic]))
+}
+
+@Test func biggerAndSmallerChangeTheSizeForTheWindowWithinTheRange() {
+  var selection = FontSelection(settingsFamily: "", settingsSize: 13)
+  #expect(selection.adjustSize(by: 1) == .changed)
+  #expect(selection.size == 14)
+  #expect(selection.fontSet.size == 14)
+  #expect(selection.adjustSize(by: -1) == .changed)
+  #expect(selection.adjustSize(by: -1) == .changed)
+  #expect(selection.size == 12)
+  #expect(selection.resetSize() == .changed)
+  #expect(selection.size == 13)
+  #expect(selection.resetSize() == .unchanged)
+
+  // The range is 6 to 72.
+  for _ in 0..<100 { _ = selection.adjustSize(by: 1) }
+  #expect(selection.size == 72)
+  #expect(selection.adjustSize(by: 1) == .unchanged)
+  for _ in 0..<100 { _ = selection.adjustSize(by: -1) }
+  #expect(selection.size == 6)
+  // From the limit, one step the other way is one point, not a jump.
+  #expect(selection.adjustSize(by: 1) == .changed)
+  #expect(selection.size == 7)
+
+  // Actual Size restores the size guifont gives, when there is one.
+  _ = selection.setGuifont("Menlo:h20")
+  #expect(selection.resetSize() == .changed)
+  #expect(selection.size == 20)
+  _ = selection.adjustSize(by: 1)
+  #expect(selection.size == 21)
+}
+
+@Test func linespaceBelowZeroCountsAsZero() {
+  var selection = FontSelection(settingsFamily: "", settingsSize: 13)
+  #expect(selection.setLinespace(-3) == .unchanged)
+  #expect(selection.linespace == 0)
+  #expect(selection.setLinespace(2.5) == .changed)
+  #expect(selection.linespace == 2.5)
+  #expect(selection.setLinespace(2.5) == .unchanged)
+  #expect(selection.setLinespace(-1) == .changed)
+  #expect(selection.linespace == 0)
+}
+
+@Test func aChangeToTheSettingsFontAppliesUnlessGuifontOverridesIt() {
+  var selection = FontSelection(settingsFamily: "", settingsSize: 13)
+  #expect(selection.setSettings(family: "Menlo", size: 15) == .changed)
+  #expect(selection.fontSet.familyName == "Menlo")
+  #expect(selection.fontSet.size == 15)
+  _ = selection.setGuifont("Monaco:h11")
+  #expect(selection.setSettings(family: "Menlo", size: 18) == .unchanged)
+  #expect(selection.fontSet.familyName == "Monaco")
+  // A family that is not installed falls back to the system font.
+  _ = selection.setGuifont("")
+  _ = selection.setSettings(family: "No Such Font", size: 12)
+  #expect(selection.fontSet.familyName == FontSet.systemMonospaced().familyName)
+}

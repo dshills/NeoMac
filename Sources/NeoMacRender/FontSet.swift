@@ -92,6 +92,29 @@ public struct FontSet {
     slanted[face.rawValue]
   }
 
+  /// The set as a `guifont` entry with `:b` or `:i` asks for it: every face made bold, or
+  /// italic, or both, as far as the family has such faces.
+  public func emphasized(bold: Bool, italic: Bool) -> FontSet {
+    guard bold || italic else { return self }
+    let faces = FontFace.allCases.map { face -> FontFace in
+      FontFace(bold: face.isBold || bold, italic: face.isItalic || italic)
+    }
+    return FontSet(
+      familyName: familyName, size: size, missingFaces: missingFaces,
+      fonts: faces.map { fonts[$0.rawValue] }, slanted: faces.map { slanted[$0.rawValue] })
+  }
+
+  private init(
+    familyName: String, size: CGFloat, missingFaces: Set<FontFace>, fonts: [CTFont],
+    slanted: [Bool]
+  ) {
+    self.familyName = familyName
+    self.size = size
+    self.missingFaces = missingFaces
+    self.fonts = fonts
+    self.slanted = slanted
+  }
+
   /// The same family at another size.
   public func withSize(_ newSize: CGFloat) -> FontSet {
     FontSet(

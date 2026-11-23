@@ -68,16 +68,18 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
   /// Whether this window attached with multigrid on. Fixed for the session: the setting
   /// applies to new windows (SPEC.md SET-1).
   private let isMultigrid: Bool
+  /// The font this window draws with: the Settings font unless `guifont` overrides it.
+  private var fonts: FontSelection
 
   init(server: ServerLauncher.Server, settings: Settings, device: MTLDevice) throws {
     self.server = server
     self.settings = settings
     isMultigrid = settings.multigrid
-    let fontSet =
-      FontSet(family: settings.fontFamily, size: settings.fontSize)
-      ?? FontSet.systemMonospaced(size: settings.fontSize)
+    fonts = FontSelection(settingsFamily: settings.fontFamily, settingsSize: settings.fontSize)
     view = try EditorView(
-      frame: NSRect(x: 0, y: 0, width: 800, height: 600), device: device, fontSet: fontSet)
+      frame: NSRect(x: 0, y: 0, width: 800, height: 600), device: device,
+      fontSet: fonts.fontSet)
+    view.renderer.ligatures = settings.ligatures
     window = NSWindow(
       contentRect: view.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
       backing: .buffered, defer: true)
@@ -88,11 +90,9 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     window.contentView = view
     window.delegate = self
     window.center()
-    // The window cannot be made smaller than 20 by 4 cells (SPEC.md WIN-4).
-    let cell = view.cellSize
-    window.contentMinSize = NSSize(
-      width: (cell.width * CGFloat(GridSize.minimumColumns)).rounded(.up),
-      height: (cell.height * CGFloat(GridSize.minimumRows)).rounded(.up))
+    // The title bar takes the editor's background colour (SPEC.md REND-13).
+    window.titlebarAppearsTransparent = true
+    updateMinimumSize()
 
     view.onInput = { [weak self] text in self?.sendInput(text) }
     view.onGridSizeChange = { [weak self] columns, rows in
@@ -112,6 +112,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       MainActor.assumeIsolated {
         self?.updateKeyConfig()
         self?.updateAnimation()
+        self?.settingsFontChanged()
       }
     }
     motionObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -120,6 +121,51 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     ) { [weak self] _ in
       MainActor.assumeIsolated { self?.updateAnimation() }
     }
+  }
+
+  /// The window cannot be made smaller than 20 by 4 cells (SPEC.md WIN-4).
+  private func updateMinimumSize() {
+    let cell = view.cellSize
+    window.contentMinSize = NSSize(
+      width: (cell.width * CGFloat(GridSize.minimumColumns)).rounded(.up),
+      height: (cell.height * CGFloat(GridSize.minimumRows)).rounded(.up))
+  }
+
+  // MARK: - Fonts
+
+  /// Acts on what a font change did (SPEC.md FONT-3, FONT-6).
+  private func apply(_ outcome: FontSelection.Outcome) {
+    switch outcome {
+    case .unchanged:
+      break
+    case .changed:
+      // The window keeps its size in points; the view reports the new number of cells
+      // that fit, which goes to Neovim as a resize.
+      view.setFont(fonts.fontSet, linespace: fonts.linespace)
+      updateMinimumSize()
+    case .unavailable(let message):
+      // One Neovim message naming the fonts; the font in use stays.
+      session?.rpc.send("nvim_echo", [[[.string(message), "WarningMsg"]], true, [:]])
+    }
+  }
+
+  private func settingsFontChanged() {
+    view.renderer.ligatures = settings.ligatures
+    view.requestFrame()
+    apply(fonts.setSettings(family: settings.fontFamily, size: settings.fontSize))
+  }
+
+  /// View ▸ Bigger, Smaller and Actual Size, for this window only (SPEC.md FONT-4).
+  func makeFontBigger() {
+    apply(fonts.adjustSize(by: 1))
+  }
+
+  func makeFontSmaller() {
+    apply(fonts.adjustSize(by: -1))
+  }
+
+  func resetFontSize() {
+    apply(fonts.resetSize())
   }
 
   /// The scroll animation's length, and whether motion is reduced (SPEC.md REND-14).
@@ -276,6 +322,12 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
   }
 
   private func show(_ snapshot: FrameSnapshot) {
+    // The window's own background, seen around the grid and under the title bar, is the
+    // editor's default background (SPEC.md REND-13).
+    let background = snapshot.defaultColors.background
+    window.backgroundColor = NSColor(
+      srgbRed: CGFloat(background.red) / 255, green: CGFloat(background.green) / 255,
+      blue: CGFloat(background.blue) / 255, alpha: 1)
     cursor.setMode(snapshot.cursorStyleEnabled ? snapshot.mode : nil)
     if snapshot.cursor != lastCursor {
       lastCursor = snapshot.cursor
@@ -296,7 +348,11 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       channelClosed(reason)
     case .mouseEnabledChanged(let enabled):
       view.mouseEnabled = enabled
-    case .optionChanged, .restart, .connect, .bufferInfo:
+    case .optionChanged(.guifont(let value)):
+      apply(fonts.setGuifont(value))
+    case .optionChanged(.linespace(let value)):
+      apply(fonts.setLinespace(Double(value)))
+    case .restart, .connect, .bufferInfo:
       break  // handled from later phases on
     }
   }

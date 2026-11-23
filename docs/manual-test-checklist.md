@@ -36,6 +36,10 @@ Format: `- [ ] REQ-ID — what to do — what must be observed`
 
 - [ ] GRID-8 (visual) — With multigrid on, open two splits, a completion popup (`<C-x><C-l>` in insert mode) and a floating terminal over them — each is drawn at its position, floats above windows, and nothing is drawn outside its own area. `:set cmdheight=3` and a long `:echo` — the message area covers the windows' last rows and uncovers them afterwards.
 - [ ] REND-14 — With multigrid on and the default 80 ms: `<C-e>`, `<C-y>`, `<C-d>` and the trackpad scroll the text smoothly, the old lines sliding out as the new ones slide in. With `:set winbar=hello` the window bar stays still while the text beneath it scrolls. `<C-f>` on a long file (a jump of a whole screen or more) shows the new page at once. With System Settings ▸ Accessibility ▸ Display ▸ Reduce motion on, nothing animates. With `defaults write com.dshills.neomac ScrollAnimationDuration 0`, nothing animates.
+- [ ] REND-7 — With a font that has ligatures (for example Fira Code) and Ligatures on, type `a != b -> c` — `!=` and `->` are drawn as ligatures; in `a !` followed by `=` in another highlight (for instance half of it selected in visual mode) they are not joined. Turn Ligatures off — no ligatures; the text does not shift.
+- [ ] REND-8 — `:vsplit`, `:split` and a bordered float (`:lua vim.api.nvim_open_win(0, false, {relative='editor', row=2, col=4, width=30, height=6, border='double'})`), at 9 pt, 13 pt and 24 pt and with `:set linespace=5` — every separator and border line is continuous with no gaps, and corners join. A Powerline-style statusline's separators span the full cell height.
+- [ ] REND-13 — Drag the window's edge slowly and quickly — the text stays anchored at the top-left at its own size and is never stretched; the strip uncovered at the right and bottom is the editor's background colour. The title bar is the same colour as the editor background, also after `:colorscheme` changes it.
+- [ ] REND-16 — In a buffer where a URL has a `url` highlight (for example `:help` links in a terminal buffer running `printf '\e]8;;https://example.com\e\\link\e]8;;\e\\\n'`), Command-click the link — it opens in the default browser and the cursor does not move. Command-click ordinary text — the click goes to Neovim. A link with a `file:` URL does not open.
 - [ ] REND-9 — In normal mode the cursor is a block and the character under it is drawn in the cursor's foreground colour; in insert mode it is a vertical bar; after `r` it is a horizontal bar. `:set guicursor=n:hor50` gives a half-height bar.
 - [ ] REND-10 — `:set guicursor=a:blinkwait700-blinkon400-blinkoff250` — the cursor blinks; moving it or typing shows it at once and blinking resumes after the wait. `:set guicursor=a:blinkon0` — it does not blink.
 - [ ] REND-11 — Click another app's window — the cursor becomes a hollow block and does not blink. Run `:sleep 5` — the cursor is not drawn during the sleep, in the key window and when it is not key.
@@ -44,7 +48,10 @@ Format: `- [ ] REQ-ID — what to do — what must be observed`
 
 ## fonts (SPEC section 9)
 
-_No items yet._
+- [ ] FONT-1 — A new window with default settings uses the system monospaced font at 13 pt.
+- [ ] FONT-3 — `:set guifont=NoSuchFont:h14` — one warning message names `NoSuchFont`; the font and the number of columns and rows do not change. `:set guifont=NoSuchFont,Menlo:h15` — Menlo at 15 pt is used and no message appears.
+- [ ] FONT-4 — View ▸ Bigger and View ▸ Smaller change the font size of the frontmost window by one point each time, between 6 and 72; View ▸ Actual Size restores it. A second window is not affected, and a window opened afterwards has the Settings size.
+- [ ] FONT-6 — `:set guifont=Menlo:h16`, then `:set linespace=4`, then View ▸ Bigger — each time the window's frame stays exactly where and as large as it was, and `:echo &columns &lines` reports the columns and rows that now fit.
 
 ## keyboard (SPEC section 10)
 

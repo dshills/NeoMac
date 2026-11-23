@@ -37,7 +37,26 @@ extension EditorView {
       gridWidth: positioned.grid.width, gridHeight: positioned.grid.height)
   }
 
+  /// The URL of the cell under the pointer, when its highlight has one that may be opened
+  /// (SPEC.md REND-16).
+  private func clickableURL(at event: NSEvent) -> URL? {
+    guard let snapshot = shownSnapshot else { return nil }
+    let position = screenCell(of: event)
+    guard let hit = Compositor.hit(snapshot, row: position.row, col: position.col),
+      let grid = snapshot.grid(hit.grid),
+      let text = snapshot.highlights[grid.cell(row: hit.row, col: hit.col).hl].url,
+      ClickableURL.permittedScheme(of: text) != nil
+    else { return nil }
+    return URL(string: text)
+  }
+
   private func pressed(_ button: MouseButton, _ event: NSEvent) {
+    // Command-click on a web or mail link opens it and is not a click for Neovim. No
+    // press is recorded, so the drag and release that follow are not sent either.
+    if button == .left, event.modifierFlags.contains(.command), let url = clickableURL(at: event) {
+      NSWorkspace.shared.open(url)
+      return
+    }
     if let input = mouse.press(
       button, at: gridCell(of: event), modifiers: modifiers(of: event),
       mouseEnabled: mouseEnabled)

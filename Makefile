@@ -1,5 +1,6 @@
 # NeoMac build entry points. See specs/PLAN.md.
 
+SHELL     := /bin/bash
 DERIVED   := DerivedData
 CONFIG    ?= Debug
 APP       := $(DERIVED)/Build/Products/$(CONFIG)/NeoMac.app
@@ -7,7 +8,7 @@ XCODEBUILD = xcodebuild -project NeoMac.xcodeproj -scheme NeoMac \
              -configuration $(CONFIG) -derivedDataPath $(DERIVED) \
              -destination 'platform=macOS,arch=arm64'
 
-.PHONY: fetch-nvim fetch-fixtures verify-nvim test perf app run self-test lint clean
+.PHONY: fetch-nvim fetch-fixtures verify-nvim test release-check perf app run self-test lint clean
 
 ## Download the pinned Neovim release into Vendor/nvim (checksum verified).
 fetch-nvim:
@@ -26,6 +27,18 @@ verify-nvim: app
 ## there, because the integration tests run against it.
 test: fetch-nvim
 	swift test
+
+## The test gate for a release: the whole suite must pass with no test skipped, so a
+## machine that cannot run some tests (no GPU, for instance) cannot pass a release.
+release-check: fetch-nvim
+	@swift test 2>&1 | tee .build/release-check.log; \
+	status=$${PIPESTATUS[0]}; \
+	if [ $$status -ne 0 ]; then echo "release-check: tests failed"; exit $$status; fi; \
+	if grep -Eq " skipped(\.|:|$$)" .build/release-check.log; then \
+	  echo "release-check: some tests were skipped:"; \
+	  grep -E " skipped(\.|:|$$)" .build/release-check.log; exit 1; \
+	fi; \
+	echo "release-check: all tests ran and passed"
 
 ## Run the performance tests in a release build; their limits apply only there.
 perf: fetch-nvim

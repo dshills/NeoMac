@@ -27,7 +27,7 @@ let package = Package(
     .target(name: "NvimUI", dependencies: ["MsgPack", "NvimRPC"], swiftSettings: strict),
     .target(name: "KeyInput", swiftSettings: strict),
     .target(name: "CLIProtocol", swiftSettings: strict),
-    .target(name: "NeoMacRender", dependencies: ["NvimUI"], swiftSettings: strict),
+    .target(name: "NeoMacRender", dependencies: ["NvimUI", "KeyInput"], swiftSettings: strict),
     // App logic that needs no window: settings, the server command line, sizing, blink.
     .target(name: "NeoMacCore", swiftSettings: strict),
     // The module is NeoMacCLI, not neomac: on a case-insensitive volume a module
@@ -56,7 +56,9 @@ let package = Package(
       swiftSettings: strict),
     .testTarget(
       name: "NvimIntegrationTests",
-      dependencies: ["MsgPack", "NvimRPC", "NvimUI", "NvimTestSupport"],
+      dependencies: [
+        "MsgPack", "NvimRPC", "NvimUI", "KeyInput", "NeoMacRender", "NvimTestSupport",
+      ],
       swiftSettings: strict),
   ],
   swiftLanguageModes: [.v6]
