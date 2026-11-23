@@ -47,7 +47,9 @@ let package = Package(
       swiftSettings: strict),
     .testTarget(name: "KeyInputTests", dependencies: ["KeyInput"], swiftSettings: strict),
     .testTarget(name: "CLIProtocolTests", dependencies: ["CLIProtocol"], swiftSettings: strict),
-    .testTarget(name: "NeoMacRenderTests", dependencies: ["NeoMacRender"], swiftSettings: strict),
+    .testTarget(
+      name: "NeoMacRenderTests", dependencies: ["MsgPack", "NvimUI", "NeoMacRender"],
+      swiftSettings: strict),
     .testTarget(
       name: "NvimIntegrationTests",
       dependencies: ["MsgPack", "NvimRPC", "NvimUI", "NvimTestSupport"],
