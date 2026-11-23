@@ -10,6 +10,9 @@ public struct FrameSnapshot: Sendable {
   public let sequence: UInt64
   public let grids: [Grid]
   public let layouts: [Int: WindowLayout]
+  /// For each window grid that has scrolled, where it has scrolled to and the rows that
+  /// went out of view, for animating the scroll (SPEC.md REND-14).
+  public let scrollback: [Int: ScrollbackBuffer]
   public let cursor: CursorPosition?
   public let highlights: HighlightTable
   public let defaultColors: DefaultColors

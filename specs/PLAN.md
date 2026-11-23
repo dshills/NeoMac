@@ -352,7 +352,8 @@ These block Phase 11 only. Every earlier phase proceeds without them.
 - `Sources/NvimUI/Compositor.swift` — `composedText(row:col:)`: resolves which grid's cell is visible at a screen position (non-floats, then floats and message grid ascending by `compindex`), used by tests and by mouse hit-testing.
 - `Sources/NeoMacRender/GridRenderer.swift` — draws a list of positioned grids in composition order, each with a scissor rectangle; per-grid vertical pixel offset and a margin-excluding scissor for animation.
 - `Sources/NeoMacRender/ScrollAnimator.swift` — per-grid state: start offset, start time, duration D; `offset(at time:)` with ease-out; `add(delta:height:)` implementing the REND-14 summing and restart rules.
-- `Sources/NvimUI/ScrollbackBuffer.swift` — per window grid, keeps the rows that scrolled out during the current animation so they can be drawn above or below the viewport.
+- `Sources/NvimUI/ScrollbackBuffer.swift` — per window grid: the cumulative scroll position, the continuity generation, and the rows that have scrolled out above and below the viewport (at most twice the grid's height each side), so they can be drawn there while the scroll is animated. Carried whole in every snapshot.
+- `Sources/KeyInput/MouseInput.swift` — `MouseTracker` (press, drag and release per button, MOUSE-1 to MOUSE-3) and `MouseInput`, pure and unit-tested like `ScrollAccumulator`; the view only converts events to cells.
 - `App/NeoMac/Editor/EditorView+Mouse.swift` — `mouseDown/Dragged/Up`, right and other buttons, `scrollWheel`.
 - `Sources/KeyInput/ScrollAccumulator.swift` — MOUSE-4 and MOUSE-5 arithmetic as a pure type.
 

@@ -64,10 +64,15 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
   private let settings: Settings
   private let inputSource = InputSourceMonitor()
   private var settingsObserver: (any NSObjectProtocol)?
+  private var motionObserver: (any NSObjectProtocol)?
+  /// Whether this window attached with multigrid on. Fixed for the session: the setting
+  /// applies to new windows (SPEC.md SET-1).
+  private let isMultigrid: Bool
 
   init(server: ServerLauncher.Server, settings: Settings, device: MTLDevice) throws {
     self.server = server
     self.settings = settings
+    isMultigrid = settings.multigrid
     let fontSet =
       FontSet(family: settings.fontFamily, size: settings.fontSize)
       ?? FontSet.systemMonospaced(size: settings.fontSize)
@@ -93,16 +98,34 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     view.onGridSizeChange = { [weak self] columns, rows in
       self?.gridSizeChanged(columns: columns, rows: rows)
     }
+    view.onMouse = { [weak self] input in self?.sendMouse(input) }
     cursor.onChange = { [weak self] display in self?.view.setCursorDisplay(display) }
 
-    // Key handling follows the settings and the keyboard layout as they change.
+    // Key handling and animation follow the settings, the keyboard layout and the
+    // accessibility options as they change.
     updateKeyConfig()
+    updateAnimation()
     inputSource.onChange = { [weak self] in self?.updateKeyConfig() }
     settingsObserver = NotificationCenter.default.addObserver(
       forName: Settings.didChangeNotification, object: nil, queue: .main
     ) { [weak self] _ in
-      MainActor.assumeIsolated { self?.updateKeyConfig() }
+      MainActor.assumeIsolated {
+        self?.updateKeyConfig()
+        self?.updateAnimation()
+      }
     }
+    motionObserver = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.updateAnimation() }
+    }
+  }
+
+  /// The scroll animation's length, and whether motion is reduced (SPEC.md REND-14).
+  private func updateAnimation() {
+    view.renderer.scrollAnimationDuration = Double(settings.scrollAnimationDuration) / 1000
+    view.renderer.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
   }
 
   /// What each Option key does now, and whether keys outside text-entry modes go to the
@@ -136,7 +159,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     let size = view.fittingGridSize
     sentGridSize = size
     var options = UISession.AttachOptions(
-      columns: size.columns, rows: size.rows, multigrid: false, appVersion: appVersion)
+      columns: size.columns, rows: size.rows, multigrid: isMultigrid, appVersion: appVersion)
     options.willSendAttach = { [weak self] in
       // Runs on whichever thread the attach is on. The window must be up and taking
       // keys before nvim_ui_attach is written, because the user's configuration may
@@ -271,7 +294,9 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       view.modeChanged(to: name)
     case .channelClosed(let reason):
       channelClosed(reason)
-    case .optionChanged, .mouseEnabledChanged, .restart, .connect, .bufferInfo:
+    case .mouseEnabledChanged(let enabled):
+      view.mouseEnabled = enabled
+    case .optionChanged, .restart, .connect, .bufferInfo:
       break  // handled from later phases on
     }
   }
@@ -283,6 +308,17 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     // Not awaited and never resent (SPEC.md RPC-4, KEY-10).
     session?.rpc.send("nvim_input", [.string(text)])
     cursor.restartBlink()
+  }
+
+  private func sendMouse(_ input: MouseInput) {
+    guard state == .starting || state == .attached || state == .closing else { return }
+    // Without multigrid there is one grid, which Neovim calls 0 here.
+    session?.rpc.send(
+      "nvim_input_mouse",
+      [
+        .string(input.button), .string(input.action), .string(input.modifier),
+        .int(Int64(isMultigrid ? input.grid : 0)), .int(Int64(input.row)), .int(Int64(input.col)),
+      ])
   }
 
   private func gridSizeChanged(columns: Int, rows: Int) {
@@ -419,6 +455,10 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       NotificationCenter.default.removeObserver(settingsObserver)
     }
     settingsObserver = nil
+    if let motionObserver {
+      NSWorkspace.shared.notificationCenter.removeObserver(motionObserver)
+    }
+    motionObserver = nil
     session?.events.shutDown()
     session?.close()
     window.delegate = nil

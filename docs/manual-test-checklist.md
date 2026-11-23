@@ -34,6 +34,8 @@ Format: `- [ ] REQ-ID — what to do — what must be observed`
 
 ## rendering (SPEC section 8)
 
+- [ ] GRID-8 (visual) — With multigrid on, open two splits, a completion popup (`<C-x><C-l>` in insert mode) and a floating terminal over them — each is drawn at its position, floats above windows, and nothing is drawn outside its own area. `:set cmdheight=3` and a long `:echo` — the message area covers the windows' last rows and uncovers them afterwards.
+- [ ] REND-14 — With multigrid on and the default 80 ms: `<C-e>`, `<C-y>`, `<C-d>` and the trackpad scroll the text smoothly, the old lines sliding out as the new ones slide in. With `:set winbar=hello` the window bar stays still while the text beneath it scrolls. `<C-f>` on a long file (a jump of a whole screen or more) shows the new page at once. With System Settings ▸ Accessibility ▸ Display ▸ Reduce motion on, nothing animates. With `defaults write com.dshills.neomac ScrollAnimationDuration 0`, nothing animates.
 - [ ] REND-9 — In normal mode the cursor is a block and the character under it is drawn in the cursor's foreground colour; in insert mode it is a vertical bar; after `r` it is a horizontal bar. `:set guicursor=n:hor50` gives a half-height bar.
 - [ ] REND-10 — `:set guicursor=a:blinkwait700-blinkon400-blinkoff250` — the cursor blinks; moving it or typing shows it at once and blinking resumes after the wait. `:set guicursor=a:blinkon0` — it does not blink.
 - [ ] REND-11 — Click another app's window — the cursor becomes a hollow block and does not blink. Run `:sleep 5` — the cursor is not drawn during the sleep, in the key window and when it is not key.
@@ -65,7 +67,11 @@ _No items yet._
 
 ## mouse and trackpad (SPEC section 12)
 
-_No items yet._
+- [ ] MOUSE-1 — With `:set mouse=a`, click in the text — the cursor moves there. With `:set mouse=`, click — nothing is sent (the cursor stays), and scrolling with the trackpad still scrolls. Press and hold in the text, run nothing, and while holding have a timer run `:set mouse=` (`:call timer_start(2000, {-> execute('set mouse=')})`), then drag and release — the selection still follows the pointer and ends at the release.
+- [ ] MOUSE-2 — Drag with the left button — a visual selection follows, changing only when the pointer enters another cell. Right-click and middle-click with `:nnoremap <RightMouse> :echo 'right'<CR>` and `<MiddleMouse>` likewise — each mapping runs. Shift-click, Control-click, Option-click and Command-click with mappings for `<S-LeftMouse>`, `<C-LeftMouse>`, `<A-LeftMouse>` and `<D-LeftMouse>` — each runs.
+- [ ] MOUSE-3 — With two splits and a floating window (for example a completion popup or `:lua vim.api.nvim_open_win(0, true, {relative='editor', row=3, col=10, width=30, height=5})`), click a cell in each — the cursor goes to exactly that cell, also inside the float. Click in the strip to the right of the last column or below the last row — nothing happens. Start a drag in the text and move the pointer out of the window — the selection extends to the nearest edge cell and ends where the button is released.
+- [ ] MOUSE-4 — With a trackpad, scroll slowly by one cell height — the text moves by exactly one line (a debug counter of wheel steps shows one). A fast flick scrolls with momentum and stops cleanly; a second small movement after a pause does not jump.
+- [ ] MOUSE-5 — With a wheel mouse, one notch scrolls at least one line, and a fast spin scrolls proportionally more.
 
 ## windows, menus and app behaviour (SPEC section 13)
 

@@ -337,12 +337,14 @@ struct RenderTests {
     let stage = try Stage(columns: 4, rows: 1)
     var model = Model()
     try model.resize(grid: 5, columns: 4, rows: 1)
+    try model.redraw(["win_pos", [5, nil, 0, 0, 4, 1]])
     try model.put("AAAA", row: 0, grid: 5)
     let before = try model.snapshot()
     let beforeImage = try stage.render(before)
 
     try model.redraw(["grid_destroy", [5]])
     try model.resize(grid: 5, columns: 4, rows: 1)
+    try model.redraw(["win_pos", [5, nil, 0, 0, 4, 1]])
     try model.put("BBBB", row: 0, grid: 5)
     let after = try model.snapshot()
     // The premise: the new grid's row has the same version number the old one had.
@@ -359,6 +361,7 @@ struct RenderTests {
     func session(generation: Int, text: String) throws -> FrameSnapshot {
       var model = Model(generation: generation)
       try model.resize(grid: 2, columns: 4, rows: 1)
+      try model.redraw(["win_pos", [2, nil, 0, 0, 4, 1]])
       try model.put(text, row: 0, grid: 2)
       return try model.snapshot()
     }

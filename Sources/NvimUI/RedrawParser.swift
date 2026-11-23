@@ -32,7 +32,10 @@ public protocol RedrawSink {
   mutating func restart(address: String)
   mutating func connect(address: String)
   mutating func winPos(grid: Int, row: Int, col: Int, width: Int, height: Int)
-  mutating func winFloatPos(grid: Int, zindex: Int, compindex: Int, row: Int, col: Int)
+  mutating func winFloatPos(
+    grid: Int, mouseEnabled: Bool, zindex: Int, compindex: Int, row: Int, col: Int)
+  mutating func winViewport(grid: Int, scrollDelta: Int)
+  mutating func winViewportMargins(grid: Int, top: Int, bottom: Int, left: Int, right: Int)
   mutating func winHide(grid: Int)
   mutating func winClose(grid: Int)
   mutating func msgSetPos(grid: Int, row: Int, zindex: Int, compindex: Int)
@@ -178,11 +181,27 @@ public enum RedrawParser {
       // compindex, screen_row, screen_col
       try need(11)
       let grid = try reader.readInt()
-      for _ in 0..<6 { try reader.skipValue() }
+      for _ in 0..<5 { try reader.skipValue() }
       sink.winFloatPos(
-        grid: grid, zindex: try reader.readInt(), compindex: try reader.readInt(),
-        row: try reader.readInt(), col: try reader.readInt())
+        grid: grid, mouseEnabled: try reader.readBool(), zindex: try reader.readInt(),
+        compindex: try reader.readInt(), row: try reader.readInt(), col: try reader.readInt())
       used = 11
+    case "win_viewport":
+      // grid, win, topline, botline, curline, curcol, line_count, scroll_delta
+      try need(8)
+      let grid = try reader.readInt()
+      for _ in 0..<6 { try reader.skipValue() }
+      sink.winViewport(grid: grid, scrollDelta: try reader.readInt())
+      used = 8
+    case "win_viewport_margins":
+      // grid, win, top, bottom, left, right
+      try need(6)
+      let grid = try reader.readInt()
+      try reader.skipValue()
+      sink.winViewportMargins(
+        grid: grid, top: try reader.readInt(), bottom: try reader.readInt(),
+        left: try reader.readInt(), right: try reader.readInt())
+      used = 6
     case "win_hide":
       try need(1)
       sink.winHide(grid: try reader.readInt())

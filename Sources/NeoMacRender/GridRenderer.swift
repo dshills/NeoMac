@@ -1,6 +1,7 @@
 import CoreText
 import Metal
 import NvimUI
+import QuartzCore
 
 /// One quad, as the shaders read it. The layout must match `Instance` in `Shaders.source`.
 struct QuadInstance {
@@ -97,6 +98,26 @@ public final class GridRenderer {
   private var snapshot: FrameSnapshot?
   private var basis: CacheBasis?
   private var gridCaches: [Int: GridCache] = [:]
+
+  /// The scroll animation's length in seconds; zero turns it off (SPEC.md REND-14).
+  public var scrollAnimationDuration: Double {
+    get { animator.duration }
+    set { animator.duration = newValue }
+  }
+
+  /// The "Reduce motion" accessibility setting: scrolls are not animated while it is on.
+  public var reduceMotion: Bool {
+    get { animator.reduceMotion }
+    set { animator.reduceMotion = newValue }
+  }
+
+  /// True while a scroll animation is in progress, as of the last frame.
+  public private(set) var isAnimating = false
+
+  /// The time, in seconds, that animations run on. Tests replace it.
+  public var clock: () -> Double = { CACurrentMediaTime() }
+
+  private var animator = ScrollAnimator(duration: 0)
 
   /// How the cursor is drawn. The app sets it from blink phase and key-window state.
   public var cursorDisplay = CursorDisplay.solid {
@@ -272,24 +293,38 @@ public final class GridRenderer {
       var count: Int
       var texture: MTLTexture
       var gridOffset: SIMD2<Float>
+      var scissor: MTLScissorRect
     }
+    let whole = MTLScissorRect(x: 0, y: 0, width: target.width, height: target.height)
     var quads: [QuadInstance] = []
     var batches: [Batch] = []
-    func add(_ instances: [QuadInstance], texture: MTLTexture, gridOffset: SIMD2<Float>) {
-      guard !instances.isEmpty else { return }
-      batches.append(
-        Batch(
-          offset: quads.count, count: instances.count, texture: texture,
-          gridOffset: gridOffset))
-      quads.append(contentsOf: instances)
-    }
     for grid in grids {
-      add(grid.solid, texture: placeholder, gridOffset: grid.offset)
-      for (page, instances) in grid.glyphs.sorted(by: { $0.key < $1.key }) {
-        add(instances, texture: atlas.pages[page].texture, gridOffset: grid.offset)
+      // A layer is clipped to its area; one that lies wholly outside the target is skipped.
+      var scissor = whole
+      if let clip = grid.clip {
+        let left = min(max(0, Int(clip.x)), target.width)
+        let top = min(max(0, Int(clip.y)), target.height)
+        let right = min(max(left, Int(clip.x + clip.width)), target.width)
+        let bottom = min(max(top, Int(clip.y + clip.height)), target.height)
+        guard right > left, bottom > top else { continue }
+        scissor = MTLScissorRect(x: left, y: top, width: right - left, height: bottom - top)
       }
-      add(grid.decorations, texture: placeholder, gridOffset: grid.offset)
+      func add(_ instances: [QuadInstance], texture: MTLTexture) {
+        guard !instances.isEmpty else { return }
+        batches.append(
+          Batch(
+            offset: quads.count, count: instances.count, texture: texture,
+            gridOffset: grid.offset, scissor: scissor))
+        quads.append(contentsOf: instances)
+      }
+      add(grid.solid, texture: placeholder)
+      for (page, instances) in grid.glyphs.sorted(by: { $0.key < $1.key }) {
+        add(instances, texture: atlas.pages[page].texture)
+      }
+      add(grid.decorations, texture: placeholder)
     }
+    // While a scroll is being animated the next frame is wanted too (SPEC.md REND-12).
+    if isAnimating { needsDisplay = true }
 
     guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
     defer { encoder.endEncoding() }
@@ -308,6 +343,7 @@ public final class GridRenderer {
         viewport: SIMD2(Float(target.width), Float(target.height)),
         offset: batch.gridOffset,
         atlasSize: SIMD2(Float(atlasLimits.pageSize), Float(atlasLimits.pageSize)))
+      encoder.setScissorRect(batch.scissor)
       encoder.setVertexBuffer(buffer, offset: batch.offset * stride, index: 0)
       encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
       encoder.setFragmentTexture(batch.texture, index: 0)
@@ -321,6 +357,8 @@ public final class GridRenderer {
   /// The quads of one grid, ready to draw at `offset`.
   private struct PreparedGrid {
     var offset: SIMD2<Float>
+    /// The area this layer may draw in, in pixels: x, y, width, height. Nil for no limit.
+    var clip: (x: Float, y: Float, width: Float, height: Float)?
     var solid: [QuadInstance] = []
     var glyphs: [Int: [QuadInstance]] = [:]
     var decorations: [QuadInstance] = []
@@ -339,6 +377,7 @@ public final class GridRenderer {
     if basis != newBasis {
       // Nothing built for another session, or with other colours, can be reused.
       gridCaches.removeAll()
+      if basis?.generation != newBasis.generation { animator.reset() }
       basis = newBasis
     }
     // Forget grids that no longer exist.
@@ -346,11 +385,15 @@ public final class GridRenderer {
     for id in gridCaches.keys where !live.contains(id) {
       gridCaches[id] = nil
     }
+    animator.keep(only: live)
+    let now = clock()
+    isAnimating = false
 
     let cellWidth = Float(metrics.cellWidth)
     let cellHeight = Float(metrics.cellHeight)
     var prepared: [PreparedGrid] = []
-    for grid in drawingOrder(snapshot) {
+    for positioned in Compositor.order(snapshot) {
+      let grid = positioned.grid
       var cache =
         gridCaches[grid.id]
         ?? GridCache(incarnation: grid.incarnation, width: grid.width, rows: [])
@@ -363,9 +406,10 @@ public final class GridRenderer {
           contentsOf: repeatElement(nil, count: grid.height - cache.rows.count))
       }
 
-      let layout = snapshot.layouts[grid.id]
+      let origin = SIMD2(Float(positioned.col) * cellWidth, Float(positioned.row) * cellHeight)
+      let gridSize = SIMD2(Float(grid.width) * cellWidth, Float(grid.height) * cellHeight)
       var result = PreparedGrid(
-        offset: SIMD2(Float(layout?.col ?? 0) * cellWidth, Float(layout?.row ?? 0) * cellHeight))
+        offset: origin, clip: (origin.x, origin.y, gridSize.x, gridSize.y))
       // The grid's own area in the default background, so a grid drawn over another one
       // (a float, the message grid) covers it.
       result.solid.append(
@@ -387,8 +431,25 @@ public final class GridRenderer {
         }
         result.decorations.append(contentsOf: built.decorations)
       }
-      gridCaches[grid.id] = cache
       prepared.append(result)
+
+      // A grid that has just scrolled is drawn once more over itself: its scrolling region
+      // displaced, with the rows that scrolled out beside it, clipped to the region so the
+      // margins stay still (SPEC.md REND-14).
+      if grid.id != 1 {
+        animator.observe(
+          grid: grid.id, scrollback: snapshot.scrollback[grid.id] ?? ScrollbackBuffer(),
+          gridHeight: grid.height, now: now)
+        let rows = animator.offset(grid: grid.id, at: now)
+        if rows != 0 {
+          isAnimating = true
+          prepared.append(
+            scrollLayer(
+              grid, cache: cache, layout: positioned.layout, origin: origin, offsetRows: rows,
+              snapshot))
+        }
+      }
+      gridCaches[grid.id] = cache
     }
     // Text being composed covers the cursor cell, so the cursor is not drawn under it.
     if let marked = markedTextLayer(snapshot) {
@@ -399,24 +460,65 @@ public final class GridRenderer {
     return prepared
   }
 
-  /// Window grids first, then floats and the message grid in ascending `compindex`
-  /// (SPEC.md GRID-8). Hidden grids are left out (GRID-9).
-  private func drawingOrder(_ snapshot: FrameSnapshot) -> [Grid] {
-    var windows: [Grid] = []
-    var overlays: [(compindex: Int, grid: Grid)] = []
-    for grid in snapshot.grids {
-      let layout = snapshot.layouts[grid.id]
-      if layout?.isHidden == true { continue }
-      if let layout, layout.kind != .window {
-        overlays.append((layout.compindex, grid))
+  /// The scrolling region of a grid, drawn `offsetRows` rows away from its place.
+  private func scrollLayer(
+    _ grid: Grid, cache: GridCache, layout: WindowLayout?, origin: SIMD2<Float>,
+    offsetRows: Double, _ snapshot: FrameSnapshot
+  ) -> PreparedGrid {
+    let cellWidth = Float(metrics.cellWidth)
+    let cellHeight = Float(metrics.cellHeight)
+    let margins = layout?.margins ?? WindowLayout.Margins()
+    let top = min(max(0, margins.top), grid.height)
+    let bottom = max(top, grid.height - max(0, margins.bottom))
+    let left = min(max(0, margins.left), grid.width)
+    let right = max(left, grid.width - max(0, margins.right))
+
+    // Whole pixels, so text stays sharp while it moves.
+    let shift = Float((offsetRows * Double(metrics.cellHeight)).rounded())
+    var layer = PreparedGrid(
+      offset: SIMD2(origin.x, origin.y + shift),
+      clip: (
+        origin.x + Float(left) * cellWidth, origin.y + Float(top) * cellHeight,
+        Float(right - left) * cellWidth, Float(bottom - top) * cellHeight
+      ))
+
+    // The rows that scrolled out, as many as the displacement uncovers.
+    let extra = Int(abs(offsetRows).rounded(.up))
+    var borrowed: [(row: Int, cells: [Cell])] = []
+    if let scrollback = snapshot.scrollback[grid.id] {
+      if offsetRows > 0 {
+        // The content sits lower than its place: the gap above it shows the rows that
+        // went out at the top, the nearest of them last.
+        for (index, cells) in scrollback.above.suffix(extra).reversed().enumerated() {
+          borrowed.append((top - 1 - index, cells))
+        }
       } else {
-        windows.append(grid)
+        for (index, cells) in scrollback.below.prefix(extra).enumerated() {
+          borrowed.append((bottom + index, cells))
+        }
       }
     }
-    // Grid 1 is the screen itself when multigrid is on, drawn beneath every window.
-    windows.sort { $0.id < $1.id }
-    overlays.sort { ($0.compindex, $0.grid.id) < ($1.compindex, $1.grid.id) }
-    return windows + overlays.map(\.grid)
+
+    // Cover what the grid drew in the region, then draw the region's rows displaced.
+    layer.solid.append(
+      QuadInstance(
+        origin: SIMD2(0, Float(top - extra) * cellHeight),
+        size: SIMD2(Float(grid.width) * cellWidth, Float(bottom - top + 2 * extra) * cellHeight),
+        color: Self.color(snapshot.defaultColors.background), kind: QuadInstance.solid))
+    func append(_ row: RowCache) {
+      layer.solid.append(contentsOf: row.solid)
+      for (page, instances) in row.glyphs {
+        layer.glyphs[page, default: []].append(contentsOf: instances)
+      }
+      layer.decorations.append(contentsOf: row.decorations)
+    }
+    for row in top..<bottom {
+      if let built = cache.rows[row] { append(built) }
+    }
+    for (row, cells) in borrowed where cells.count == grid.width {
+      append(buildRow(cells, row: row, version: 0, snapshot))
+    }
+    return layer
   }
 
   /// Adds the quads that draw one cell's text, requesting its glyphs from the atlas.

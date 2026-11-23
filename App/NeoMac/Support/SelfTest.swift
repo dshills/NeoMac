@@ -88,6 +88,34 @@
         report.append("inputs sent for 6 key-downs: \(view.keysSent - sentBefore)")
         await wait { view.modeName == "normal" }
 
+        // A click: left button down and up over row 0, column 6 of the screen. With the
+        // mouse on, Neovim moves its cursor to that cell.
+        await wait { view.mouseEnabled }
+        report.append("mouse enabled: \(view.mouseEnabled)")
+        let cell = view.cellSize
+        let point = view.convert(
+          NSPoint(x: cell.width * 6.5, y: view.bounds.height - cell.height * 0.5), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+          if let event = NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0,
+            clickCount: 1, pressure: 1)
+          {
+            if type == .leftMouseDown {
+              view.mouseDown(with: event)
+            } else {
+              view.mouseUp(with: event)
+            }
+          }
+        }
+        await wait { view.shownSnapshot?.cursor?.row == 0 && view.shownSnapshot?.cursor?.col == 6 }
+        if let cursor = view.shownSnapshot?.cursor {
+          report.append(
+            "cursor after clicking row 0, column 6: row \(cursor.row), column \(cursor.col)")
+        }
+        report.append("grids: \(view.shownSnapshot?.grids.map(\.id).sorted() ?? [])")
+
         controller.sendForSelfTest(":set title titlestring=self-test<CR>")
         // The title arriving shows the round trip is complete; then let the frame settle.
         await wait { controller.window.title == "self-test" }
@@ -102,9 +130,11 @@
         report.append("grid size: \(controller.view.fittingGridSize)")
         report.append("scale: \(controller.view.renderer.scale)")
         report.append("cell: \(controller.view.renderer.metrics)")
-        if let grid = view.shownSnapshot?.grid(1) {
-          for row in 0..<min(2, grid.height) {
-            let text = grid.rows[row].map(\.text).joined()
+        if let snapshot = view.shownSnapshot, let size = Compositor.screenSize(snapshot) {
+          for row in 0..<min(2, size.rows) {
+            let text = (0..<size.columns).map {
+              Compositor.composedText(snapshot, row: row, col: $0) ?? ""
+            }.joined()
             report.append("row \(row): \(text.trimmingCharacters(in: .whitespaces))")
           }
         }

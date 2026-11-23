@@ -24,7 +24,7 @@ final class AttachedNvim: Sendable {
   /// swap-file message, and Neovim waits at its "Press ENTER" prompt instead of answering.
   static func start(
     arguments: [String] = ["--clean"], columns: Int = 80, rows: Int = 24,
-    environment: [String: String] = [:],
+    multigrid: Bool = false, environment: [String: String] = [:],
     willSendAttach: (@Sendable (UISession) -> Void)? = nil
   ) async throws -> AttachedNvim {
     let merged = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
@@ -34,7 +34,8 @@ final class AttachedNvim: Sendable {
       environment: merged, cwd: nil)
     let session = UISession(transport: transport, generation: 1, onUpdate: {})
     session.start()
-    var options = UISession.AttachOptions(columns: columns, rows: rows, appVersion: "9.8.7")
+    var options = UISession.AttachOptions(
+      columns: columns, rows: rows, multigrid: multigrid, appVersion: "9.8.7")
     if let willSendAttach {
       options.willSendAttach = { willSendAttach(session) }
     }
@@ -75,9 +76,9 @@ enum ScreenCompare {
     /// One line per cell that differs, or per structural difference.
     let mismatches: [String]
 
-    /// The text of one row of NeoMac's grid.
+    /// The text of one row of the screen as NeoMac composes it.
     func text(row: Int) -> String {
-      frame.grid(1)?.rows[row].map(\.text).joined() ?? ""
+      (0..<columns).map { Compositor.composedText(frame, row: row, col: $0) ?? "" }.joined()
     }
   }
 
@@ -112,9 +113,11 @@ enum ScreenCompare {
     }
     for row in 0..<min(grid.height, expected.count) {
       for col in 0..<min(grid.width, expected[row].count) {
-        // The right half of a double-width character is the empty string on both sides.
+        // What is shown at a screen cell is the top-most grid's cell there; with one grid
+        // that is simply grid 1. The right half of a double-width character is the empty
+        // string on both sides.
         let theirs = expected[row][col].stringValue ?? "<not a string>"
-        let ours = grid.cell(row: row, col: col).text
+        let ours = Compositor.composedText(frame, row: row, col: col) ?? "<no grid>"
         if ours != theirs {
           mismatches.append("row \(row) col \(col): grid has \"\(ours)\", Neovim has \"\(theirs)\"")
         }

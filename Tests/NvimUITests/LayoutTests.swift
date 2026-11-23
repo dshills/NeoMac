@@ -1,0 +1,331 @@
+import MsgPack
+import NvimUI
+import Testing
+
+// How grids are stacked on the screen (GRID-8, GRID-9), and how scrolls are recorded for
+// animation (REND-14).
+
+/// A 20 x 10 screen with grid 1, flushed.
+private func screen() throws -> Screen {
+  var screen = try Screen(columns: 20, rows: 10)
+  for row in 0..<10 { try screen.put(String(repeating: ".", count: 20), row: row) }
+  return screen
+}
+
+private func float(_ grid: Int, row: Int, col: Int, compindex: Int, mouse: Bool = true)
+  -> MsgPackValue
+{
+  [
+    "win_float_pos",
+    [
+      .int(Int64(grid)), nil, "NW", 1, 0.0, 0.0, .bool(mouse), 50, .int(Int64(compindex)),
+      .int(Int64(row)), .int(Int64(col)),
+    ],
+  ]
+}
+
+private func text(_ snapshot: FrameSnapshot, _ row: Int, _ col: Int) -> String? {
+  Compositor.composedText(snapshot, row: row, col: col)
+}
+
+@Test func windowGridsAreComposedAtTheirPositionsOverGridOne() throws {
+  var screen = try screen()
+  try screen.redraw(
+    ["grid_resize", [2, 8, 3]], ["win_pos", [2, nil, 1, 2, 8, 3]],
+    ["grid_line", [2, 0, 0, [["a", 0, 8]], false]], ["flush", []])
+  let snapshot = try #require(screen.output.snapshots.last)
+  #expect(Compositor.order(snapshot).map(\.grid.id) == [1, 2])
+  #expect(text(snapshot, 1, 2) == "a")
+  #expect(text(snapshot, 1, 9) == "a")
+  #expect(text(snapshot, 3, 2) == " ")  // the window's own blank cell, not grid 1's dot
+  #expect(text(snapshot, 1, 10) == ".")
+  #expect(text(snapshot, 0, 2) == ".")
+  #expect(text(snapshot, 4, 2) == ".")
+  #expect(text(snapshot, 10, 0) == nil)  // off the screen
+  #expect(text(snapshot, 0, 20) == nil)
+  #expect(Compositor.screenSize(snapshot)?.columns == 20)
+
+  let hit = try #require(Compositor.hit(snapshot, row: 2, col: 5))
+  #expect(hit == (2, 1, 3))
+  #expect(try #require(Compositor.hit(snapshot, row: 9, col: 19)) == (1, 9, 19))
+}
+
+@Test func overlappingFloatsAreOrderedByCompindex() throws {
+  var screen = try screen()
+  try screen.redraw(
+    ["grid_resize", [3, 6, 4]], ["grid_resize", [4, 6, 4]],
+    ["grid_line", [3, 0, 0, [["3", 0, 6]], false]],
+    ["grid_line", [4, 0, 0, [["4", 0, 6]], false]],
+    // Grid 3 is created first but composed later.
+    float(3, row: 2, col: 2, compindex: 2), float(4, row: 2, col: 5, compindex: 1),
+    ["flush", []])
+  var snapshot = try #require(screen.output.snapshots.last)
+  #expect(Compositor.order(snapshot).map(\.grid.id) == [1, 4, 3])
+  #expect(text(snapshot, 2, 5) == "3")  // the overlap shows the one composed last
+  #expect(text(snapshot, 2, 9) == "4")
+  #expect(text(snapshot, 2, 2) == "3")
+
+  // Swap their order.
+  try screen.redraw(float(4, row: 2, col: 5, compindex: 3), ["flush", []])
+  snapshot = try #require(screen.output.snapshots.last)
+  #expect(Compositor.order(snapshot).map(\.grid.id) == [1, 3, 4])
+  #expect(text(snapshot, 2, 5) == "4")
+}
+
+@Test func aHiddenGridIsNotComposedUntilItIsPositionedAgainAndAClosedOneIsGone() throws {
+  var screen = try screen()
+  try screen.redraw(
+    ["grid_resize", [3, 4, 2]], ["grid_line", [3, 0, 0, [["f", 0, 4]], false]],
+    float(3, row: 1, col: 1, compindex: 1), ["flush", []])
+  #expect(text(try #require(screen.output.snapshots.last), 1, 1) == "f")
+
+  try screen.redraw(["win_hide", [3]], ["flush", []])
+  var snapshot = try #require(screen.output.snapshots.last)
+  #expect(text(snapshot, 1, 1) == ".")
+  #expect(Compositor.order(snapshot).map(\.grid.id) == [1])
+  #expect(snapshot.grid(3) != nil)  // hidden, not discarded
+
+  try screen.redraw(float(3, row: 4, col: 6, compindex: 1), ["flush", []])
+  snapshot = try #require(screen.output.snapshots.last)
+  #expect(text(snapshot, 4, 6) == "f")
+  #expect(text(snapshot, 1, 1) == ".")
+
+  try screen.redraw(["win_close", [3]], ["flush", []])
+  snapshot = try #require(screen.output.snapshots.last)
+  #expect(text(snapshot, 4, 6) == ".")
+  #expect(snapshot.grid(3) == nil)
+}
+
+@Test func theMessageGridIsComposedAtItsRowInItsOrder() throws {
+  var screen = try screen()
+  try screen.redraw(
+    ["grid_resize", [5, 20, 3]], ["grid_line", [5, 0, 0, [["m", 0, 20]], false]],
+    ["msg_set_pos", [5, 7, false, "", 200, 4]],
+    ["grid_resize", [3, 6, 6]], ["grid_line", [3, 5, 0, [["f", 0, 6]], false]],
+    float(3, row: 2, col: 0, compindex: 1), ["flush", []])
+  var snapshot = try #require(screen.output.snapshots.last)
+  // The message grid has the higher compindex: it covers the float's last row.
+  #expect(Compositor.order(snapshot).map(\.grid.id) == [1, 3, 5])
+  #expect(text(snapshot, 7, 0) == "m")
+  #expect(text(snapshot, 6, 0) == " ")
+  #expect(text(snapshot, 9, 19) == " ")
+
+  // A long message moves the grid up.
+  try screen.redraw(["msg_set_pos", [5, 4, true, "", 200, 4]], ["flush", []])
+  snapshot = try #require(screen.output.snapshots.last)
+  #expect(text(snapshot, 4, 0) == "m")
+  #expect(snapshot.layouts[5]?.row == 4)
+}
+
+@Test func aGridWithNoPositionYetIsNotShown() throws {
+  var screen = try screen()
+  try screen.redraw(
+    ["grid_resize", [2, 5, 5]], ["grid_line", [2, 0, 0, [["w", 0, 5]], false]], ["flush", []])
+  let snapshot = try #require(screen.output.snapshots.last)
+  #expect(Compositor.order(snapshot).map(\.grid.id) == [1])
+  #expect(text(snapshot, 0, 0) == ".")
+}
+
+@Test func aFloatThatTakesNoMouseEventsIsPassedThroughByTheMouse() throws {
+  var screen = try screen()
+  try screen.redraw(
+    ["grid_resize", [3, 4, 2]], float(3, row: 1, col: 1, compindex: 1, mouse: false),
+    ["flush", []])
+  let snapshot = try #require(screen.output.snapshots.last)
+  #expect(snapshot.layouts[3]?.acceptsMouse == false)
+  #expect(try #require(Compositor.hit(snapshot, row: 1, col: 1)) == (3, 0, 0))
+  #expect(try #require(Compositor.hit(snapshot, row: 1, col: 1, forMouse: true)) == (1, 1, 1))
+}
+
+// MARK: - Scroll assembly
+
+/// A window grid 2 of `rows` rows named a, b, c, ..., positioned and flushed.
+private func scrolling(rows: Int = 6, margins: (top: Int, bottom: Int)? = nil) throws -> Screen {
+  var screen = try screen()
+  try screen.redraw(
+    ["grid_resize", [2, 4, .int(Int64(rows))]],
+    ["win_pos", [2, nil, 0, 0, 4, .int(Int64(rows))]])
+  if let margins {
+    try screen.redraw([
+      "win_viewport_margins",
+      [2, nil, .int(Int64(margins.top)), .int(Int64(margins.bottom)), 0, 0],
+    ])
+  }
+  for row in 0..<rows {
+    try screen.put(
+      String(repeating: String(UnicodeScalar(UInt8(97 + row))), count: 4), row: row, grid: 2)
+  }
+  try screen.redraw(["flush", []])
+  return screen
+}
+
+private func viewport(_ delta: Int) -> MsgPackValue {
+  ["win_viewport", [2, nil, 0, 0, 0, 0, 100, .int(Int64(delta))]]
+}
+
+private func names(_ rows: [[Cell]]) -> [String] {
+  rows.map { $0.map(\.text).joined() }
+}
+
+@Test func aScrollRecordsTheRowsThatWentOutOfView() throws {
+  var screen = try scrolling()
+  // Scroll down by two: rows a and b leave at the top, two new rows arrive at the bottom.
+  try screen.redraw(
+    ["grid_scroll", [2, 0, 6, 0, 4, 2, 0]],
+    ["grid_line", [2, 4, 0, [["g", 0, 4]], false], [2, 5, 0, [["h", 0, 4]], false]],
+    viewport(2), ["flush", []])
+  var buffer = try #require(screen.state.scrollback[2])
+  #expect(buffer.position == 2)
+  #expect(buffer.generation == 0)
+  #expect(names(buffer.above) == ["aaaa", "bbbb"])
+  #expect(buffer.below.isEmpty)
+  #expect(
+    names(try #require(screen.state.grid(2)).rows) == [
+      "cccc", "dddd", "eeee", "ffff", "gggg", "hhhh",
+    ])
+
+  // Then up by one: h leaves at the bottom, b comes back at the top.
+  try screen.redraw(
+    ["grid_scroll", [2, 0, 6, 0, 4, -1, 0]], ["grid_line", [2, 0, 0, [["b", 0, 4]], false]],
+    viewport(-1), ["flush", []])
+  buffer = try #require(screen.state.scrollback[2])
+  #expect(buffer.position == 1)
+  #expect(names(buffer.above) == ["aaaa"])
+  #expect(names(buffer.below) == ["hhhh"])
+  // The snapshot carries it.
+  #expect(screen.output.snapshots.last?.scrollback[2] == buffer)
+}
+
+@Test func theOrderOfEventsWithinABatchDoesNotMatter() throws {
+  var scrollFirst = try scrolling()
+  try scrollFirst.redraw(
+    ["grid_scroll", [2, 0, 6, 0, 4, 2, 0]],
+    ["grid_line", [2, 4, 0, [["g", 0, 4]], false], [2, 5, 0, [["h", 0, 4]], false]],
+    viewport(2), ["flush", []])
+  var viewportFirst = try scrolling()
+  try viewportFirst.redraw(
+    viewport(2),
+    ["grid_line", [2, 4, 0, [["g", 0, 4]], false], [2, 5, 0, [["h", 0, 4]], false]],
+    ["grid_scroll", [2, 0, 6, 0, 4, 2, 0]], ["flush", []])
+  #expect(scrollFirst.state.scrollback[2] == viewportFirst.state.scrollback[2])
+  #expect(scrollFirst.state.scrollback[2]?.position == 2)
+}
+
+@Test func deltasBeforeOneFlushAreSummed() throws {
+  var screen = try scrolling()
+  try screen.redraw(viewport(1), viewport(1), viewport(1), viewport(-1), ["flush", []])
+  let buffer = try #require(screen.state.scrollback[2])
+  #expect(buffer.position == 2)
+  #expect(names(buffer.above) == ["aaaa", "bbbb"])
+
+  // Deltas that cancel out are no scroll at all.
+  var cancelled = try scrolling()
+  cancelled.output.snapshots.removeAll()
+  try cancelled.redraw(viewport(3), viewport(-3), ["flush", []])
+  #expect(cancelled.state.scrollback[2] == nil)
+  #expect(cancelled.output.snapshots.isEmpty)
+}
+
+@Test func marginRowsDoNotScroll() throws {
+  // A window bar at the top and one fixed row at the bottom.
+  var screen = try scrolling(margins: (top: 1, bottom: 1))
+  #expect(screen.state.layouts[2]?.margins == WindowLayout.Margins(top: 1, bottom: 1))
+  try screen.redraw(viewport(2), ["flush", []])
+  let buffer = try #require(screen.state.scrollback[2])
+  // The rows that left are the first two of the scrolling region: b and c, not a.
+  #expect(names(buffer.above) == ["bbbb", "cccc"])
+  try screen.redraw(viewport(-3), ["flush", []])
+  // And at the bottom the last rows of the region: e is the last, f is the margin.
+  #expect(names(try #require(screen.state.scrollback[2]).below).last == "eeee")
+}
+
+@Test func aScrollOfMoreThanTheGridsHeightBreaksContinuity() throws {
+  var screen = try scrolling()
+  try screen.redraw(viewport(6), ["flush", []])
+  // Exactly the height can still be animated.
+  var buffer = try #require(screen.state.scrollback[2])
+  #expect(buffer.position == 6)
+  #expect(buffer.generation == 0)
+  #expect(buffer.above.count == 6)
+
+  try screen.redraw(viewport(7), ["flush", []])
+  buffer = try #require(screen.state.scrollback[2])
+  #expect(buffer.generation == 1)
+  #expect(buffer.position == 6)
+  #expect(buffer.above.isEmpty && buffer.below.isEmpty)
+  // Absurd values do not trap, in either direction.
+  try screen.redraw(viewport(Int.max), viewport(Int.max), ["flush", []])
+  #expect(screen.state.scrollback[2]?.generation == 2)
+  try screen.redraw(viewport(Int.min), ["flush", []])
+  #expect(screen.state.scrollback[2]?.generation == 3)
+  try screen.redraw(viewport(Int.min), viewport(Int.min), viewport(Int.max), ["flush", []])
+  #expect((screen.state.scrollback[2]?.generation ?? 0) >= 3)
+}
+
+@Test func resizingClearingOrChangingMarginsBreaksContinuity() throws {
+  var screen = try scrolling()
+  try screen.redraw(viewport(1), ["flush", []])
+  #expect(screen.state.scrollback[2]?.generation == 0)
+  try screen.redraw(["grid_resize", [2, 4, 8]], ["flush", []])
+  #expect(screen.state.scrollback[2]?.generation == 1)
+  try screen.redraw(["grid_clear", [2]], ["flush", []])
+  #expect(screen.state.scrollback[2]?.generation == 2)
+  try screen.redraw(["win_viewport_margins", [2, nil, 1, 0, 0, 0]], ["flush", []])
+  #expect(screen.state.scrollback[2]?.generation == 3)
+  // A scroll reported in the same flush as a clear is not one that can be animated,
+  // whichever of the two comes first in the batch.
+  let position = screen.state.scrollback[2]?.position
+  try screen.redraw(viewport(2), ["grid_clear", [2]], ["flush", []])
+  #expect(screen.state.scrollback[2]?.generation == 4)
+  #expect(screen.state.scrollback[2]?.position == position)
+  try screen.redraw(["grid_clear", [2]], viewport(2), ["flush", []])
+  #expect(screen.state.scrollback[2]?.generation == 5)
+  #expect(screen.state.scrollback[2]?.above.isEmpty == true)
+  // A grid that has never scrolled keeps no scroll state just for being cleared.
+  #expect(screen.state.scrollback[1] == nil)
+
+  // It applies to a grid that had never scrolled before, too.
+  var fresh = try scrolling()
+  try fresh.redraw(["grid_clear", [2]], viewport(1), ["flush", []])
+  #expect(fresh.state.scrollback[2]?.generation == 1)
+  #expect(fresh.state.scrollback[2]?.position == 0)
+  // Destroying the grid forgets it.
+  try screen.redraw(["grid_destroy", [2]], ["flush", []])
+  #expect(screen.state.scrollback[2] == nil)
+}
+
+@Test func aScrollIsAVisibleChangeEvenWhenNoCellDiffers() throws {
+  // Scrolling through identical lines changes no cell, but the scroll is still shown.
+  var screen = try screen()
+  try screen.redraw(
+    ["grid_resize", [2, 4, 4]], ["win_pos", [2, nil, 0, 0, 4, 4]],
+    ["grid_line", [2, 0, 0, [["x", 0, 4]], false], [2, 1, 0, [["x", 0, 4]], false]],
+    ["grid_line", [2, 2, 0, [["x", 0, 4]], false], [2, 3, 0, [["x", 0, 4]], false]],
+    ["flush", []])
+  screen.output.snapshots.removeAll()
+  try screen.redraw(["grid_scroll", [2, 0, 4, 0, 4, 1, 0]], viewport(1), ["flush", []])
+  #expect(screen.output.snapshots.count == 1)
+  // For a hidden window it is not.
+  try screen.redraw(["win_hide", [2]], ["flush", []])
+  screen.output.snapshots.removeAll()
+  try screen.redraw(viewport(1), ["flush", []])
+  #expect(screen.output.snapshots.isEmpty)
+}
+
+@Test func theScrollbackKeepsAtMostTwiceTheGridsHeight() {
+  var buffer = ScrollbackBuffer()
+  let row = [Cell(text: "r", hl: 0)]
+  for _ in 0..<50 {
+    buffer.scroll(by: 3, previousRegion: [row, row, row, row], gridHeight: 4)
+  }
+  #expect(buffer.position == 150)
+  #expect(buffer.above.count == 8)
+  for _ in 0..<50 {
+    buffer.scroll(by: -3, previousRegion: [row, row, row, row], gridHeight: 4)
+  }
+  #expect(buffer.position == 0)
+  #expect(buffer.below.count == 8)
+  #expect(buffer.above.isEmpty)
+  buffer.scroll(by: 0, previousRegion: [row], gridHeight: 4)
+  #expect(buffer.position == 0)
+}

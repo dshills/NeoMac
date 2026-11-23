@@ -19,6 +19,12 @@ final class EditorView: NSView {
 
   /// Called with text for `nvim_input`.
   var onInput: ((String) -> Void)?
+  /// Called with input for `nvim_input_mouse`.
+  var onMouse: ((MouseInput) -> Void)?
+  /// Whether Neovim wants mouse button events (`mouse_on` / `mouse_off`).
+  var mouseEnabled = false
+  var mouse = MouseTracker()
+  var scrollAccumulator = ScrollAccumulator()
   /// Called when the number of whole cells that fit the view changes.
   var onGridSizeChange: ((_ columns: Int, _ rows: Int) -> Void)?
 
@@ -169,13 +175,17 @@ final class EditorView: NSView {
   }
 
   @objc private func displayLinkFired(_ link: CADisplayLink) {
-    // One frame per request: the link sleeps again until something else changes.
-    link.isPaused = true
     guard renderer.needsDisplay, metalLayer.drawableSize.width >= 1,
       let drawable = metalLayer.nextDrawable(),
       let commandBuffer = renderer.makeCommandBuffer()
-    else { return }
+    else {
+      link.isPaused = true
+      return
+    }
     renderer.encode(into: drawable.texture, commandBuffer: commandBuffer)
+    // The link sleeps again until something else changes, unless an animation is running
+    // and wants the next frame too.
+    link.isPaused = !renderer.needsDisplay
 
     let intervals = pendingPresentIntervals
     pendingPresentIntervals.removeAll()
@@ -192,8 +202,8 @@ final class EditorView: NSView {
 
   // MARK: - Keyboard
 
-  /// Builds the plain key event the translator works on.
-  private func keyEvent(from event: NSEvent) -> KeyEvent {
+  /// The modifier keys of an event, with the two Option keys told apart.
+  func modifiers(of event: NSEvent) -> KeyModifiers {
     let flags = event.modifierFlags
     var modifiers: KeyModifiers = []
     if flags.contains(.control) { modifiers.insert(.control) }
@@ -207,8 +217,13 @@ final class EditorView: NSView {
       if left || !right { modifiers.insert(.leftOption) }
       if right { modifiers.insert(.rightOption) }
     }
-    return KeyEvent(
-      keyCode: event.keyCode, modifiers: modifiers, characters: event.characters,
+    return modifiers
+  }
+
+  /// Builds the plain key event the translator works on.
+  private func keyEvent(from event: NSEvent) -> KeyEvent {
+    KeyEvent(
+      keyCode: event.keyCode, modifiers: modifiers(of: event), characters: event.characters,
       charactersIgnoringModifiers: event.charactersIgnoringModifiers,
       isRepeat: event.isARepeat)
   }
