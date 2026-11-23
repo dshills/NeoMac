@@ -1,0 +1,46 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+// NeoMacKit holds everything that can be built and tested without a window.
+// The AppKit application target lives in App/ and is built through project.yml.
+
+let strict: [SwiftSetting] = [
+  .treatAllWarnings(as: .error)
+]
+
+let package = Package(
+  name: "NeoMacKit",
+  platforms: [.macOS(.v15)],
+  products: [
+    .library(name: "MsgPack", targets: ["MsgPack"]),
+    .library(name: "NvimRPC", targets: ["NvimRPC"]),
+    .library(name: "NvimUI", targets: ["NvimUI"]),
+    .library(name: "KeyInput", targets: ["KeyInput"]),
+    .library(name: "CLIProtocol", targets: ["CLIProtocol"]),
+    .library(name: "NeoMacRender", targets: ["NeoMacRender"]),
+    .executable(name: "neomac", targets: ["NeoMacCLI"]),
+  ],
+  targets: [
+    .target(name: "MsgPack", swiftSettings: strict),
+    .target(name: "NvimRPC", dependencies: ["MsgPack"], swiftSettings: strict),
+    .target(name: "NvimUI", dependencies: ["MsgPack", "NvimRPC"], swiftSettings: strict),
+    .target(name: "KeyInput", swiftSettings: strict),
+    .target(name: "CLIProtocol", swiftSettings: strict),
+    .target(name: "NeoMacRender", dependencies: ["NvimUI"], swiftSettings: strict),
+    // The module is NeoMacCLI, not neomac: on a case-insensitive volume a module
+    // named "neomac" would collide with the app target's module "NeoMac".
+    .executableTarget(
+      name: "NeoMacCLI", dependencies: ["CLIProtocol"], path: "Sources/neomac",
+      swiftSettings: strict),
+
+    .testTarget(name: "MsgPackTests", dependencies: ["MsgPack"], swiftSettings: strict),
+    .testTarget(name: "NvimRPCTests", dependencies: ["NvimRPC"], swiftSettings: strict),
+    .testTarget(name: "NvimUITests", dependencies: ["NvimUI"], swiftSettings: strict),
+    .testTarget(name: "KeyInputTests", dependencies: ["KeyInput"], swiftSettings: strict),
+    .testTarget(name: "CLIProtocolTests", dependencies: ["CLIProtocol"], swiftSettings: strict),
+    .testTarget(name: "NeoMacRenderTests", dependencies: ["NeoMacRender"], swiftSettings: strict),
+    .testTarget(
+      name: "NvimIntegrationTests", dependencies: ["NvimRPC", "NvimUI"], swiftSettings: strict),
+  ],
+  swiftLanguageModes: [.v6]
+)

@@ -1,0 +1,67 @@
+# XcodeGen definition for the NeoMac application target.
+# Generate with `make app` (or `xcodegen generate`); NeoMac.xcodeproj is not committed.
+name: NeoMac
+
+options:
+  bundleIdPrefix: com.dshills
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+
+packages:
+  NeoMacKit:
+    path: .
+
+settings:
+  base:
+    ARCHS: arm64
+    ONLY_ACTIVE_ARCH: NO
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+    GCC_TREAT_WARNINGS_AS_ERRORS: YES
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  NeoMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: App/NeoMac
+    dependencies:
+      - package: NeoMacKit
+        product: MsgPack
+      - package: NeoMacKit
+        product: NvimRPC
+      - package: NeoMacKit
+        product: NvimUI
+      - package: NeoMacKit
+        product: KeyInput
+      - package: NeoMacKit
+        product: NeoMacRender
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dshills.neomac
+        PRODUCT_NAME: NeoMac
+        INFOPLIST_FILE: App/NeoMac/Resources/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: App/NeoMac/Resources/NeoMac.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # Signed ad hoc until Phase 11 adds Developer ID signing (PLAN.md A10).
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+        # SPEC.md DIST-1: the App Sandbox is never enabled.
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: NO
+
+schemes:
+  NeoMac:
+    build:
+      targets:
+        NeoMac: all
+    run:
+      config: Debug
