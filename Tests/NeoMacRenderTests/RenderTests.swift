@@ -544,3 +544,159 @@ struct RenderTests {
     #expect(try stage.render(final) == (try fresh.render(final)))
   }
 }
+
+// MARK: - Cursor (REND-9, REND-11)
+
+@Suite(.enabled(if: metalDevice != nil, "no Metal device"))
+struct CursorRenderTests {
+  /// A 4 x 2 grid, black on white, with "A" at row 0, column 1, and the cursor on it.
+  private func model(mode: MsgPackValue) throws -> Model {
+    var model = Model()
+    try model.resize(columns: 4, rows: 2)
+    try model.colors(foreground: 0x000000, background: 0xffffff)
+    try model.define(5, ["foreground": 0xff0000, "background": 0x00ff00])
+    try model.put("A", row: 0, col: 1)
+    try model.redraw(
+      ["mode_info_set", [true, [mode]]], ["mode_change", ["some_mode", 0]],
+      ["grid_cursor_goto", [1, 0, 1]])
+    return model
+  }
+
+  /// Counts the pixels of a cell that are each given colour.
+  private func count(_ image: Image, _ stage: Stage, col: Int, row: Int, _ pixel: Pixel) -> Int {
+    var total = 0
+    for y in stage.y(row) {
+      for x in stage.x(col) where image[x, y] == pixel { total += 1 }
+    }
+    return total
+  }
+
+  @Test func aBlockCursorFillsItsCellAndRedrawsTheCharacterInTheCursorsForeground() throws {
+    let stage = try Stage(columns: 4, rows: 2)
+    var model = try model(mode: ["cursor_shape": "block", "attr_id": 0])
+    let image = try stage.render(try model.snapshot())
+    let cell = stage.metrics.cellWidth * stage.metrics.cellHeight
+    // attr_id 0: the default colours swapped. The cell is black with a white "A".
+    let blackPixels = count(image, stage, col: 1, row: 0, black)
+    let whitePixels = count(image, stage, col: 1, row: 0, white)
+    #expect(blackPixels > cell / 2)
+    #expect(whitePixels > 0)
+    #expect(image[stage.x(1).lowerBound, 0] == black)
+    #expect(image[stage.x(1).upperBound - 1, stage.metrics.cellHeight - 1] == black)
+    // Its neighbours are untouched.
+    #expect(count(image, stage, col: 0, row: 0, white) == cell)
+    #expect(count(image, stage, col: 2, row: 0, white) == cell)
+    #expect(count(image, stage, col: 1, row: 1, white) == cell)
+  }
+
+  @Test func theCursorTakesItsColoursFromItsHighlight() throws {
+    let stage = try Stage(columns: 4, rows: 2)
+    var model = try model(mode: ["cursor_shape": "block", "attr_id": 5])
+    let image = try stage.render(try model.snapshot())
+    // Background green, the character red.
+    #expect(image[stage.x(1).lowerBound, 0] == Pixel(rgb: 0x00ff00))
+    #expect(count(image, stage, col: 1, row: 0, Pixel(rgb: 0x00ff00)) > 0)
+    #expect(count(image, stage, col: 1, row: 0, Pixel(rgb: 0xff0000)) > 0)
+    #expect(count(image, stage, col: 1, row: 0, black) == 0)
+  }
+
+  @Test func aVerticalCursorCoversItsPercentageOfTheCellsWidth() throws {
+    let stage = try Stage(columns: 4, rows: 2)
+    var model = try model(mode: ["cursor_shape": "vertical", "cell_percentage": 25, "attr_id": 5])
+    let image = try stage.render(try model.snapshot())
+    let green = Pixel(rgb: 0x00ff00)
+    let width = Int((Double(stage.metrics.cellWidth) * 0.25).rounded())
+    for y in stage.y(0) {
+      for (offset, x) in stage.x(1).enumerated() where offset < width {
+        #expect(image[x, y] == green)
+      }
+    }
+    #expect(count(image, stage, col: 1, row: 0, green) == width * stage.metrics.cellHeight)
+  }
+
+  @Test func aHorizontalCursorCoversItsPercentageOfTheCellsHeight() throws {
+    let stage = try Stage(columns: 4, rows: 2)
+    var model = try model(
+      mode: ["cursor_shape": "horizontal", "cell_percentage": 20, "attr_id": 5])
+    let image = try stage.render(try model.snapshot())
+    let green = Pixel(rgb: 0x00ff00)
+    let height = Int((Double(stage.metrics.cellHeight) * 0.2).rounded())
+    #expect(count(image, stage, col: 1, row: 0, green) == height * stage.metrics.cellWidth)
+    // At the bottom of the cell.
+    #expect(image[stage.x(1).lowerBound, stage.metrics.cellHeight - 1] == green)
+    #expect(image[stage.x(1).lowerBound, 0] == white)
+  }
+
+  @Test func theCursorIsAHollowBlockWhenTheWindowIsNotKey() throws {
+    let stage = try Stage(columns: 4, rows: 2)
+    var model = try model(mode: ["cursor_shape": "vertical", "cell_percentage": 25, "attr_id": 5])
+    stage.renderer.cursorDisplay = .outline
+    let image = try stage.render(try model.snapshot())
+    let green = Pixel(rgb: 0x00ff00)
+    let metrics = stage.metrics
+    let left = stage.x(1).lowerBound
+    let right = stage.x(1).upperBound - 1
+    // All four edges, and nothing filled inside.
+    #expect(image[left, 0] == green)
+    #expect(image[right, 0] == green)
+    #expect(image[left, metrics.cellHeight - 1] == green)
+    #expect(image[right, metrics.cellHeight - 1] == green)
+    #expect(image[left, metrics.cellHeight / 2] == green)
+    #expect(image[right, metrics.cellHeight / 2] == green)
+    #expect(image[left + metrics.cellWidth / 2, 0] == green)
+    #expect(image[left + 4, 4] != green)
+    let stroke = 2
+    let perimeter = 2 * metrics.cellWidth * stroke + 2 * (metrics.cellHeight - 2 * stroke) * stroke
+    #expect(count(image, stage, col: 1, row: 0, green) == perimeter)
+  }
+
+  @Test func theCursorIsNotDrawnWhenHiddenOrBusy() throws {
+    let stage = try Stage(columns: 4, rows: 2)
+    var model = try model(mode: ["cursor_shape": "block", "attr_id": 5])
+    let shown = try stage.render(try model.snapshot())
+    let green = Pixel(rgb: 0x00ff00)
+    #expect(count(shown, stage, col: 1, row: 0, green) > 0)
+
+    // The "off" phase of a blink.
+    stage.renderer.cursorDisplay = .hidden
+    #expect(stage.renderer.needsDisplay)
+    let hidden = try stage.render(try model.snapshot())
+    #expect(count(hidden, stage, col: 1, row: 0, green) == 0)
+    // The character is there as usual.
+    #expect(count(hidden, stage, col: 1, row: 0, black) > 0)
+
+    // Between busy_start and busy_stop, whatever else is true (REND-11).
+    stage.renderer.cursorDisplay = .solid
+    try model.redraw(["busy_start", []])
+    #expect(count(try stage.render(try model.snapshot()), stage, col: 1, row: 0, green) == 0)
+    stage.renderer.cursorDisplay = .outline
+    #expect(count(try stage.render(try model.snapshot()), stage, col: 1, row: 0, green) == 0)
+    try model.redraw(["busy_stop", []])
+    stage.renderer.cursorDisplay = .solid
+    #expect(count(try stage.render(try model.snapshot()), stage, col: 1, row: 0, green) > 0)
+  }
+
+  @Test func aBlockCursorOnADoubleWidthCharacterCoversBothCells() throws {
+    let stage = try Stage(columns: 4, rows: 2)
+    var model = try model(mode: ["cursor_shape": "block", "attr_id": 5])
+    try model.put(["好", ""], row: 0, col: 1)
+    let image = try stage.render(try model.snapshot())
+    let green = Pixel(rgb: 0x00ff00)
+    #expect(image[stage.x(1).lowerBound, 0] == green)
+    #expect(image[stage.x(2).upperBound - 1, 0] == green)
+    #expect(image[stage.x(3).lowerBound, 0] == white)
+    #expect(count(image, stage, col: 2, row: 0, Pixel(rgb: 0xff0000)) > 0)
+  }
+
+  @Test func withoutModeInformationTheCursorIsABlockInSwappedDefaultColours() throws {
+    let stage = try Stage(columns: 4, rows: 1)
+    var model = Model()
+    try model.resize(columns: 4, rows: 1)
+    try model.colors(foreground: 0x000000, background: 0xffffff)
+    try model.redraw(["grid_cursor_goto", [1, 0, 2]])
+    let image = try stage.render(try model.snapshot())
+    #expect(
+      count(image, stage, col: 2, row: 0, black)
+        == stage.metrics.cellWidth * stage.metrics.cellHeight)
+  }
+}

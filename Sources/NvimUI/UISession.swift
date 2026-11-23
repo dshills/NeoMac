@@ -2,6 +2,7 @@ import Foundation
 import MsgPack
 import NvimRPC
 import Synchronization
+import os
 
 /// Why attaching to a server failed.
 public enum AttachError: Error, Equatable, Sendable {
@@ -85,6 +86,8 @@ public final class UISession: Sendable {
   public let events: UIEventQueue
 
   private let slot: SnapshotSlot
+  private static let signposter = OSSignposter(
+    subsystem: "com.dshills.neomac", category: .pointsOfInterest)
   private let state: ReaderConfined<UIState>
 
   public init(
@@ -124,6 +127,9 @@ public final class UISession: Sendable {
         }
         switch method {
         case "redraw":
+          // PERF-9: the time to decode and apply one redraw, visible in Instruments.
+          let interval = Self.signposter.beginInterval("DecodeApply")
+          defer { Self.signposter.endInterval("DecodeApply", interval) }
           try RedrawParser.parse(&params, into: &state.value)
         case "neomac_buf":
           // Not part of a redraw, so it does not wait for a flush. A malformed one is

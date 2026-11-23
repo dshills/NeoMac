@@ -31,6 +31,9 @@ targets:
     platform: macOS
     sources:
       - path: App/NeoMac
+        excludes:
+          - "Resources/*.entitlements"
+          - "Resources/Info.plist"
     dependencies:
       - package: NeoMacKit
         product: MsgPack
@@ -42,6 +45,28 @@ targets:
         product: KeyInput
       - package: NeoMacKit
         product: NeoMacRender
+      - package: NeoMacKit
+        product: NeoMacCore
+    postBuildScripts:
+      # SPEC.md BUND-1: the official Neovim release, unmodified, inside the bundle.
+      - name: Embed Neovim
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          SOURCE="$SRCROOT/Vendor/nvim"
+          DESTINATION="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/nvim"
+          if [ ! -x "$SOURCE/bin/nvim" ]; then
+            echo "error: $SOURCE/bin/nvim is missing. Run 'make fetch-nvim' first."
+            exit 1
+          fi
+          mkdir -p "$DESTINATION"
+          rsync -a --delete "$SOURCE/bin" "$SOURCE/lib" "$SOURCE/share" "$DESTINATION/"
+          # Debug builds sign the copy ad hoc with the hardened runtime and the Neovim
+          # entitlements, so they exercise what a release will ship. Release builds are
+          # signed by scripts/release.sh with the Developer ID instead.
+          if [ "${NEOMAC_SIGN_NVIM_IN_BUILD:-NO}" = "YES" ]; then
+            "$SRCROOT/scripts/sign-nvim.sh" "$DESTINATION"
+          fi
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dshills.neomac
@@ -57,6 +82,13 @@ targets:
         # SPEC.md DIST-1: the App Sandbox is never enabled.
         ENABLE_APP_SANDBOX: NO
         ENABLE_HARDENED_RUNTIME: NO
+        # The Embed Neovim phase copies from Vendor/, outside what a sandboxed script may read.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+      configs:
+        Debug:
+          NEOMAC_SIGN_NVIM_IN_BUILD: YES
+        Release:
+          NEOMAC_SIGN_NVIM_IN_BUILD: NO
 
 schemes:
   NeoMac:

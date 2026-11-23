@@ -1,0 +1,223 @@
+import Foundation
+import NeoMacCore
+import Testing
+
+/// A private defaults domain, removed afterwards.
+private func withDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
+  let name = "com.dshills.neomac.tests.\(UUID().uuidString)"
+  let defaults = UserDefaults(suiteName: name)!
+  defer { defaults.removePersistentDomain(forName: name) }
+  try body(defaults)
+}
+
+@Test func settingsStartWithTheSpecifiedDefaults() {
+  withDefaults { defaults in
+    let settings = Settings(defaults: defaults)
+    #expect(settings.fontFamily == "")
+    #expect(settings.fontSize == 13)
+    #expect(settings.ligatures == true)
+    #expect(settings.leftOptionKey == .automatic)
+    #expect(settings.rightOptionKey == .automatic)
+    #expect(settings.inputMethodMode == .textEntryModes)
+    #expect(settings.scrollAnimationDuration == 80)
+    #expect(settings.multigrid == true)
+    #expect(settings.nvimPath == "")
+    #expect(settings.nvimExtraArguments == "")
+    #expect(settings.openFilesIn == .newWindow)
+    #expect(settings.appearance == .system)
+    #expect(settings.syncBackground == true)
+    #expect(settings.automaticallyCheckForUpdates == true)
+    #expect(Settings.registeredDefaults.count == 14)
+  }
+}
+
+@Test func settingsRoundTripThroughUserDefaults() {
+  withDefaults { defaults in
+    let settings = Settings(defaults: defaults)
+    settings.fontFamily = "Menlo"
+    settings.fontSize = 15.5
+    settings.ligatures = false
+    settings.leftOptionKey = .meta
+    settings.rightOptionKey = .compose
+    settings.inputMethodMode = .allModes
+    settings.scrollAnimationDuration = 120
+    settings.multigrid = false
+    settings.nvimPath = "/opt/homebrew/bin/nvim"
+    settings.nvimExtraArguments = "--cmd 'set rtp+=x'"
+    settings.openFilesIn = .frontmostWindow
+    settings.appearance = .dark
+    settings.syncBackground = false
+    settings.automaticallyCheckForUpdates = false
+
+    // A second view of the same defaults sees every change.
+    let reread = Settings(defaults: defaults)
+    #expect(reread.fontFamily == "Menlo")
+    #expect(reread.fontSize == 15.5)
+    #expect(reread.ligatures == false)
+    #expect(reread.leftOptionKey == .meta)
+    #expect(reread.rightOptionKey == .compose)
+    #expect(reread.inputMethodMode == .allModes)
+    #expect(reread.scrollAnimationDuration == 120)
+    #expect(reread.multigrid == false)
+    #expect(reread.nvimPath == "/opt/homebrew/bin/nvim")
+    #expect(reread.nvimExtraArguments == "--cmd 'set rtp+=x'")
+    #expect(reread.openFilesIn == .frontmostWindow)
+    #expect(reread.appearance == .dark)
+    #expect(reread.syncBackground == false)
+    #expect(reread.automaticallyCheckForUpdates == false)
+    // The keys are what `defaults write` uses.
+    #expect(defaults.string(forKey: "NvimPath") == "/opt/homebrew/bin/nvim")
+    #expect(defaults.string(forKey: "LeftOptionKey") == "meta")
+  }
+}
+
+@Test func settingsKeepValuesInRangeAndIgnoreUnknownChoices() {
+  withDefaults { defaults in
+    let settings = Settings(defaults: defaults)
+    settings.fontSize = 200
+    #expect(settings.fontSize == 72)
+    settings.fontSize = 1
+    #expect(settings.fontSize == 6)
+    settings.scrollAnimationDuration = 5000
+    #expect(settings.scrollAnimationDuration == 300)
+    settings.scrollAnimationDuration = -4
+    #expect(settings.scrollAnimationDuration == 0)
+
+    // Values written by hand that mean nothing fall back to the default.
+    defaults.set("sideways", forKey: Settings.Key.leftOptionKey)
+    defaults.set("purple", forKey: Settings.Key.appearance)
+    defaults.set(500.0, forKey: Settings.Key.fontSize)
+    #expect(settings.leftOptionKey == .automatic)
+    #expect(settings.appearance == .system)
+    #expect(settings.fontSize == 72)
+  }
+}
+
+@Test func changingASettingPostsANotification() {
+  withDefaults { defaults in
+    let settings = Settings(defaults: defaults)
+    let count = Counter()
+    let observer = NotificationCenter.default.addObserver(
+      forName: Settings.didChangeNotification, object: defaults, queue: nil
+    ) { _ in count.increment() }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    settings.ligatures = false
+    settings.fontSize = 14
+    #expect(count.value == 2)
+  }
+}
+
+private final class Counter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var count = 0
+  func increment() { lock.withLock { count += 1 } }
+  var value: Int { lock.withLock { count } }
+}
+
+// MARK: - Server command (PROC-2, BUND-3)
+
+@Test func theBundledBinaryIsUsedWhenNoneIsConfigured() throws {
+  let command = try ServerCommand.make(
+    configuredPath: "", bundledPath: "/App/nvim/bin/nvim", isExecutableFile: { _ in true })
+  #expect(command == ServerCommand(executable: "/App/nvim/bin/nvim", arguments: ["--embed"]))
+  #expect(
+    try ServerCommand.make(
+      configuredPath: "   ", bundledPath: "/App/nvim/bin/nvim", isExecutableFile: { _ in true }
+    ).executable == "/App/nvim/bin/nvim")
+}
+
+@Test func argumentsComeInTheSpecifiedOrder() throws {
+  let command = try ServerCommand.make(
+    configuredPath: "/usr/local/bin/nvim", bundledPath: "/App/nvim/bin/nvim",
+    extraArguments: "  --cmd   set\tnoswapfile \n", cliArguments: ["-u", "NONE"],
+    files: ["a.txt", "b c.txt"], isExecutableFile: { _ in true })
+  #expect(command.executable == "/usr/local/bin/nvim")
+  #expect(
+    command.arguments
+      == ["--embed", "--cmd", "set", "noswapfile", "-u", "NONE", "a.txt", "b c.txt"])
+}
+
+@Test func aConfiguredBinaryThatCannotRunIsAnErrorNotAFallback() {
+  #expect(throws: ServerCommand.Failure.notExecutable(path: "/nonexistent")) {
+    try ServerCommand.make(
+      configuredPath: "/nonexistent", bundledPath: "/bin/ls",
+      isExecutableFile: ServerCommand.isExecutableFile)
+  }
+  // A directory is not an executable file, though it has the execute bit.
+  #expect(throws: ServerCommand.Failure.notExecutable(path: "/usr/bin")) {
+    try ServerCommand.make(configuredPath: "/usr/bin", bundledPath: "/bin/ls")
+  }
+  #expect(throws: ServerCommand.Failure.notExecutable(path: "/etc/hosts")) {
+    try ServerCommand.make(configuredPath: "/etc/hosts", bundledPath: "/bin/ls")
+  }
+  #expect(throws: ServerCommand.Failure.notExecutable(path: "/missing/bundled")) {
+    try ServerCommand.make(configuredPath: "", bundledPath: "/missing/bundled")
+  }
+  #expect(ServerCommand.isExecutableFile("/bin/ls"))
+}
+
+@Test func aTildeInTheConfiguredPathIsExpanded() throws {
+  let command = try ServerCommand.make(
+    configuredPath: "~/bin/nvim", bundledPath: "/bundled", isExecutableFile: { _ in true })
+  #expect(command.executable == NSHomeDirectory() + "/bin/nvim")
+}
+
+// MARK: - Grid size (WIN-4)
+
+@Test func theGridIsTheWholeCellsThatFitWithAMinimum() {
+  #expect(
+    GridSize.fitting(contentWidth: 1600, contentHeight: 1200, cellWidth: 16, cellHeight: 31)
+      == (100, 38))
+  // A partial cell at the edge does not count.
+  #expect(
+    GridSize.fitting(contentWidth: 1615, contentHeight: 1239, cellWidth: 16, cellHeight: 31)
+      == (100, 39))
+  #expect(
+    GridSize.fitting(contentWidth: 100, contentHeight: 50, cellWidth: 16, cellHeight: 31)
+      == (20, 4))
+  #expect(
+    GridSize.fitting(contentWidth: 0, contentHeight: 0, cellWidth: 0, cellHeight: 0) == (20, 4))
+}
+
+// MARK: - Cursor blink (REND-10)
+
+@Test func theCursorBlinksOnlyWhenAllThreeTimingsAreSet() {
+  #expect(
+    CursorBlink(waitMilliseconds: 700, onMilliseconds: 400, offMilliseconds: 250, now: 0).isBlinking
+  )
+  for (wait, on, off) in [(0, 400, 250), (700, 0, 250), (700, 400, 0), (0, 0, 0)] {
+    let blink = CursorBlink(
+      waitMilliseconds: wait, onMilliseconds: on, offMilliseconds: off, now: 0)
+    #expect(!blink.isBlinking)
+    #expect(blink.isOn(at: 0) && blink.isOn(at: 100))
+    #expect(blink.nextChange(after: 5) == nil)
+  }
+}
+
+@Test func theBlinkCycleIsWaitThenOffThenOn() {
+  // wait 700 ms, on 400 ms, off 250 ms, started at t = 10.
+  var blink = CursorBlink(waitMilliseconds: 700, onMilliseconds: 400, offMilliseconds: 250, now: 10)
+  #expect(blink.isOn(at: 10))
+  #expect(blink.isOn(at: 10.69))
+  #expect(!blink.isOn(at: 10.71))  // off for 250 ms
+  #expect(!blink.isOn(at: 10.94))
+  #expect(blink.isOn(at: 10.96))  // on for 400 ms
+  #expect(blink.isOn(at: 11.34))
+  #expect(!blink.isOn(at: 11.36))  // and round again
+  #expect(blink.isOn(at: 11.61))
+
+  func close(_ value: Double?, _ expected: Double) -> Bool {
+    value.map { abs($0 - expected) < 1e-9 } ?? false
+  }
+  #expect(close(blink.nextChange(after: 10), 10.7))
+  #expect(close(blink.nextChange(after: 10.8), 10.95))
+  #expect(close(blink.nextChange(after: 11), 11.35))
+  #expect(close(blink.nextChange(after: 11.4), 11.6))
+
+  // Moving the cursor or sending a key starts again from the wait phase.
+  blink.restart(now: 10.8)
+  #expect(blink.isOn(at: 10.8))
+  #expect(blink.isOn(at: 11.49))
+  #expect(!blink.isOn(at: 11.51))
+  #expect(close(blink.nextChange(after: 10.8), 11.5))
+}

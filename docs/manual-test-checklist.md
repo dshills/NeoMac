@@ -8,23 +8,37 @@ Format: `- [ ] REQ-ID — what to do — what must be observed`
 
 ## platform and compatibility (SPEC section 4)
 
-_No items yet._
+- [ ] PLAT-5 — Run `defaults write com.dshills.neomac NvimPath <path to a Neovim older than 0.12>`, then open a window — an alert states the Neovim version found, the minimum (0.12.0) and the binary's path; no editor window is left open. Afterwards `defaults delete com.dshills.neomac NvimPath`.
+- [ ] PLAT-7 — Launch NeoMac from a shell with `NVIM_APPNAME=nvim-test` set, run `:terminal`, then `env | grep NVIM_APPNAME` — it prints `NVIM_APPNAME=nvim-test`. Launch without the variable — it prints nothing.
 
 ## server lifecycle (SPEC section 5)
 
-_No items yet._
+- [ ] PROC-5 — Use a configuration whose first line is `vim.fn.input("ready? ")` and open a window — the window is visible showing the prompt; typing `y` then Return continues startup.
+- [ ] PROC-8 — In an editor window run `:cq 3` — the window closes with no alert. In another, run `kill -SEGV <nvim pid>` from a shell — the failure sheet appears saying Neovim quit unexpectedly, with "signal 11" and the end of its standard error; Close closes the window.
+- [ ] PROC-9 — Run `:detach` — the window closes within about 2 seconds and `pgrep nvim` still lists the process.
+- [ ] PROC-10 — On any failure sheet — it is a sheet on the editor window with a one-line description, the exit code or signal when a process ended, the end of the server's standard error when there is any, and one button, Close, which closes the window.
+- [ ] PROC-11 — With unsaved changes, press the window's close button — Neovim's "Save changes" prompt appears in the window. Answer Cancel — the window stays open and keeps working. Close again and answer No — the window closes. Repeat with File ▸ Close Window and with NeoMac ▸ Quit (the app does not quit when the prompt is cancelled).
+- [ ] PROC-15 — Set `NvimPath` to a file that is executable but is not a program the system can run (for example a text file with the execute bit and no interpreter line) — an alert names that path with the system's error text; no editor window is left open.
+- [ ] PROC-16 — Set `NvimPath` to a script that reads standard input and never writes — after 5 seconds the failure sheet names `nvim_get_api_info`; the script's process is gone within 3 seconds after that.
 
 ## RPC (SPEC section 6)
 
-_No items yet._
+- [ ] RPC-5 — Set `NvimPath` to a script that prints text to standard output — the failure sheet says "Invalid data received from Neovim".
+- [ ] RPC-7 — Shrink the window to its minimum and resize it quickly many times — no alert appears, the window does not close, and the grid matches the window when resizing stops.
+- [ ] RPC-8 — Set `NvimPath` to a script that writes a MessagePack array nested 65 levels deep (65 bytes `0x91`) — the failure sheet says "Neovim exceeded a NeoMac limit: nesting depth".
 
 ## grid model and UI events (SPEC section 7)
 
-_No items yet._
+- [ ] GRID-10 — A new window's title is `NeoMac`. Run `:set title titlestring=hello` — the title becomes `hello`.
+- [ ] GRID-11 — In normal mode press Escape with `:set belloff=` — the system alert sound plays. With `:set visualbell` nothing flashes.
 
 ## rendering (SPEC section 8)
 
-_No items yet._
+- [ ] REND-9 — In normal mode the cursor is a block and the character under it is drawn in the cursor's foreground colour; in insert mode it is a vertical bar; after `r` it is a horizontal bar. `:set guicursor=n:hor50` gives a half-height bar.
+- [ ] REND-10 — `:set guicursor=a:blinkwait700-blinkon400-blinkoff250` — the cursor blinks; moving it or typing shows it at once and blinking resumes after the wait. `:set guicursor=a:blinkon0` — it does not blink.
+- [ ] REND-11 — Click another app's window — the cursor becomes a hollow block and does not blink. Run `:sleep 5` — the cursor is not drawn during the sleep, in the key window and when it is not key.
+- [ ] REND-12 — With blinking off and no input, record 10 seconds in Instruments with the Points of Interest instrument — there are no `FlushToPresent` intervals.
+- [ ] REND text weight — Open the same file in Terminal.app and NeoMac with the same font and size, side by side — the text is the same weight and equally sharp.
 
 ## fonts (SPEC section 9)
 
@@ -32,7 +46,9 @@ _No items yet._
 
 ## keyboard (SPEC section 10)
 
-_No items yet._
+- [ ] KEY-7 — With `:nnoremap <C-Tab> :echo 'ctab'<CR>` and likewise for `<C-S-Tab>`, `<C-Space>`, `<C-6>`, `<C-/>` and `<D-.>`, press each chord — each mapping runs.
+- [ ] KEY-9 — In insert mode hold `e` — it repeats at the system key-repeat rate and no accent popup appears.
+- [ ] KEY-10 — Open a 10,000-line buffer and hold `j` to the end — the cursor reaches the last line without stopping early or running on after the key is released; in Instruments the number of `KeySend` intervals equals the number of key-down events.
 
 ## text input and input methods (SPEC section 11)
 
@@ -44,7 +60,7 @@ _No items yet._
 
 ## windows, menus and app behaviour (SPEC section 13)
 
-_No items yet._
+- [ ] WIN-4 — Drag the window's corner — the grid follows in whole cells while dragging and afterwards (`:echo &columns &lines` matches what is visible). The window cannot be made smaller than 20 columns by 4 rows.
 
 ## opening files, environment and the CLI (SPEC section 14)
 
@@ -56,8 +72,10 @@ _No items yet._
 
 ## bundling, distribution and licensing (SPEC section 16)
 
-_No items yet._
+- [ ] BUND-1 — `ls NeoMac.app/Contents/Resources/nvim` shows `bin`, `lib` and `share`; `:version` in a new window reports the pinned release.
+- [ ] BUND-2 — `make fetch-fixtures verify-nvim` passes: the bundled Neovim has the hardened runtime, LuaJIT compiles code, and a tree-sitter parser compiled on this machine loads.
+- [ ] BUND-3 — `defaults write com.dshills.neomac NvimPath /nonexistent`, then open a window — an alert names `/nonexistent`; no editor window opens and the bundled Neovim is not used. Afterwards `defaults delete com.dshills.neomac NvimPath`.
 
 ## performance and resource use (SPEC section 17)
 
-_No items yet._
+- [ ] PERF-9 — Profile a release build with the Points of Interest instrument while typing and scrolling — `KeySend`, `DecodeApply`, `FlushToPresent` and `KeyToPresent` intervals appear.

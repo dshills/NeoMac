@@ -27,6 +27,16 @@ private struct Uniforms {
   var atlasSize: SIMD2<Float>
 }
 
+/// How the cursor is drawn in a frame.
+public enum CursorDisplay: Sendable, Equatable {
+  /// Not drawn: the "off" phase of a blink.
+  case hidden
+  /// Drawn in the shape the current mode gives.
+  case solid
+  /// A hollow block, for a window that is not the key window (SPEC.md REND-11).
+  case outline
+}
+
 public enum RendererError: Error {
   case metalUnavailable(String)
 }
@@ -87,6 +97,13 @@ public final class GridRenderer {
   private var snapshot: FrameSnapshot?
   private var basis: CacheBasis?
   private var gridCaches: [Int: GridCache] = [:]
+
+  /// How the cursor is drawn. The app sets it from blink phase and key-window state.
+  public var cursorDisplay = CursorDisplay.solid {
+    didSet {
+      if cursorDisplay != oldValue { needsDisplay = true }
+    }
+  }
 
   /// True when something has changed that the next frame must show (SPEC.md REND-12).
   /// Set by `setSnapshot`, `setScale` and `setFont`; cleared by drawing.
@@ -202,6 +219,11 @@ public final class GridRenderer {
     descriptor.usage = [.renderTarget, .shaderRead]
     descriptor.storageMode = .shared
     return device.makeTexture(descriptor: descriptor)
+  }
+
+  /// A command buffer on the renderer's queue, for a caller that presents a drawable.
+  public func makeCommandBuffer() -> MTLCommandBuffer? {
+    queue.makeCommandBuffer()
   }
 
   /// Draws `snapshot` into `target` and returns the committed command buffer.
@@ -361,6 +383,9 @@ public final class GridRenderer {
       gridCaches[grid.id] = cache
       prepared.append(result)
     }
+    if let cursor = cursorLayer(snapshot) {
+      prepared.append(cursor)
+    }
     return prepared
   }
 
@@ -382,6 +407,99 @@ public final class GridRenderer {
     windows.sort { $0.id < $1.id }
     overlays.sort { ($0.compindex, $0.grid.id) < ($1.compindex, $1.grid.id) }
     return windows + overlays.map(\.grid)
+  }
+
+  /// Adds the quads that draw one cell's text, requesting its glyphs from the atlas.
+  private func appendGlyphs(
+    of cell: Cell, attributes: HighlightAttributes, left: Float, top: Float,
+    color: SIMD4<Float>, to glyphs: inout [Int: [QuadInstance]]
+  ) {
+    guard !cell.text.isEmpty && cell.text != " " else { return }
+    let face = FontFace(bold: attributes.bold, italic: attributes.italic)
+    let slant = fontSet.needsSyntheticSlant(face)
+    for glyph in shaper.shape(cell.text, face: face) {
+      let key = GlyphKey(fontID: glyph.fontID, glyph: glyph.glyph, slant: slant)
+      let entry = atlas.entry(for: key) {
+        Rasterizer.rasterize(glyph: glyph.glyph, font: shaper.font(glyph.fontID), slant: slant)
+      }
+      guard let entry else { continue }
+      let x = left + Float(glyph.x.rounded()) + Float(entry.left)
+      let y = top + Float(metrics.baseline) - Float(glyph.y.rounded()) - Float(entry.top)
+      glyphs[entry.page, default: []].append(
+        QuadInstance(
+          origin: SIMD2(x, y), size: SIMD2(Float(entry.width), Float(entry.height)),
+          uvOrigin: SIMD2(Float(entry.x), Float(entry.y)),
+          uvSize: SIMD2(Float(entry.width), Float(entry.height)), color: color,
+          kind: entry.isColor ? QuadInstance.colorGlyph : QuadInstance.coverageGlyph))
+    }
+  }
+
+  /// The quads that draw the cursor, as a layer over its grid (SPEC.md REND-9, REND-11).
+  private func cursorLayer(_ snapshot: FrameSnapshot) -> PreparedGrid? {
+    guard cursorDisplay != .hidden, !snapshot.isBusy, let cursor = snapshot.cursor,
+      let grid = snapshot.grid(cursor.grid), cursor.row < grid.height, cursor.col < grid.width
+    else { return nil }
+    let layout = snapshot.layouts[grid.id]
+    guard layout?.isHidden != true else { return nil }
+
+    let cellWidth = Float(metrics.cellWidth)
+    let cellHeight = Float(metrics.cellHeight)
+    var layer = PreparedGrid(
+      offset: SIMD2(Float(layout?.col ?? 0) * cellWidth, Float(layout?.row ?? 0) * cellHeight))
+
+    // The cursor's colours: a highlight id, or with id 0 the default colours swapped.
+    let mode = snapshot.cursorStyleEnabled ? snapshot.mode : nil
+    let defaults = snapshot.defaultColors
+    var cursorForeground = defaults.background
+    var cursorBackground = defaults.foreground
+    if let id = mode?.attrID, id != 0 {
+      let attributes = snapshot.highlights[id]
+      let foreground = attributes.foreground ?? defaults.foreground
+      let background = attributes.background ?? defaults.background
+      (cursorForeground, cursorBackground) =
+        attributes.reverse ? (background, foreground) : (foreground, background)
+    }
+    let fill = Self.color(cursorBackground)
+
+    let cells = grid.rows[cursor.row]
+    let cell = cells[cursor.col]
+    // On a double-width character the cursor covers both of its cells.
+    let isWide =
+      !cell.text.isEmpty && cursor.col + 1 < grid.width && cells[cursor.col + 1].text.isEmpty
+    let left = Float(cursor.col) * cellWidth
+    let top = Float(cursor.row) * cellHeight
+    let width = isWide ? cellWidth * 2 : cellWidth
+    func quad(_ x: Float, _ y: Float, _ width: Float, _ height: Float) {
+      layer.solid.append(
+        QuadInstance(
+          origin: SIMD2(x, y), size: SIMD2(width, height), color: fill, kind: QuadInstance.solid))
+    }
+
+    if cursorDisplay == .outline {
+      // The window is not the key window: a hollow block, whatever the mode's shape.
+      let stroke = max(1, Float(scale.rounded()))
+      quad(left, top, width, stroke)
+      quad(left, top + cellHeight - stroke, width, stroke)
+      quad(left, top, stroke, cellHeight)
+      quad(left + width - stroke, top, stroke, cellHeight)
+      return layer
+    }
+
+    let percentage = Float(min(100, max(1, mode?.cellPercentage ?? 100))) / 100
+    switch mode?.cursorShape ?? .block {
+    case .block:
+      quad(left, top, width, cellHeight)
+      // The character under a block cursor is drawn again in the cursor's foreground.
+      appendGlyphs(
+        of: cell, attributes: snapshot.highlights[cell.hl], left: left, top: top,
+        color: Self.color(cursorForeground), to: &layer.glyphs)
+    case .vertical:
+      quad(left, top, max(1, (cellWidth * percentage).rounded()), cellHeight)
+    case .horizontal:
+      let height = max(1, (cellHeight * percentage).rounded())
+      quad(left, top + cellHeight - height, width, height)
+    }
+    return layer
   }
 
   private static func color(_ rgb: RGB) -> SIMD4<Float> {
@@ -447,26 +565,9 @@ public final class GridRenderer {
 
       // An empty cell is the right half of a double-width character: the glyph of the cell
       // before it already covers it (SPEC.md GRID-4).
-      if !cell.text.isEmpty && cell.text != " " {
-        let face = FontFace(bold: attributes.bold, italic: attributes.italic)
-        let slant = fontSet.needsSyntheticSlant(face)
-        for glyph in shaper.shape(cell.text, face: face) {
-          let key = GlyphKey(fontID: glyph.fontID, glyph: glyph.glyph, slant: slant)
-          let entry = atlas.entry(for: key) {
-            Rasterizer.rasterize(
-              glyph: glyph.glyph, font: shaper.font(glyph.fontID), slant: slant)
-          }
-          guard let entry else { continue }
-          let x = cellLeft + Float(glyph.x.rounded()) + Float(entry.left)
-          let y = rowTop + Float(metrics.baseline) - Float(glyph.y.rounded()) - Float(entry.top)
-          built.glyphs[entry.page, default: []].append(
-            QuadInstance(
-              origin: SIMD2(x, y), size: SIMD2(Float(entry.width), Float(entry.height)),
-              uvOrigin: SIMD2(Float(entry.x), Float(entry.y)),
-              uvSize: SIMD2(Float(entry.width), Float(entry.height)), color: foreground,
-              kind: entry.isColor ? QuadInstance.colorGlyph : QuadInstance.coverageGlyph))
-        }
-      }
+      appendGlyphs(
+        of: cell, attributes: attributes, left: cellLeft, top: rowTop, color: foreground,
+        to: &built.glyphs)
 
       // Underlines take the special colour, or the foreground when there is none.
       if attributes.underline != .none {

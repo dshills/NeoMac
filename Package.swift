@@ -18,6 +18,7 @@ let package = Package(
     .library(name: "KeyInput", targets: ["KeyInput"]),
     .library(name: "CLIProtocol", targets: ["CLIProtocol"]),
     .library(name: "NeoMacRender", targets: ["NeoMacRender"]),
+    .library(name: "NeoMacCore", targets: ["NeoMacCore"]),
     .executable(name: "neomac", targets: ["NeoMacCLI"]),
   ],
   targets: [
@@ -27,6 +28,8 @@ let package = Package(
     .target(name: "KeyInput", swiftSettings: strict),
     .target(name: "CLIProtocol", swiftSettings: strict),
     .target(name: "NeoMacRender", dependencies: ["NvimUI"], swiftSettings: strict),
+    // App logic that needs no window: settings, the server command line, sizing, blink.
+    .target(name: "NeoMacCore", swiftSettings: strict),
     // The module is NeoMacCLI, not neomac: on a case-insensitive volume a module
     // named "neomac" would collide with the app target's module "NeoMac".
     .executableTarget(
@@ -46,6 +49,7 @@ let package = Package(
       name: "NvimUITests", dependencies: ["MsgPack", "NvimRPC", "NvimUI", "NvimTestSupport"],
       swiftSettings: strict),
     .testTarget(name: "KeyInputTests", dependencies: ["KeyInput"], swiftSettings: strict),
+    .testTarget(name: "NeoMacCoreTests", dependencies: ["NeoMacCore"], swiftSettings: strict),
     .testTarget(name: "CLIProtocolTests", dependencies: ["CLIProtocol"], swiftSettings: strict),
     .testTarget(
       name: "NeoMacRenderTests", dependencies: ["MsgPack", "NvimUI", "NeoMacRender"],

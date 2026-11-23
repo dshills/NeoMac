@@ -7,11 +7,20 @@ XCODEBUILD = xcodebuild -project NeoMac.xcodeproj -scheme NeoMac \
              -configuration $(CONFIG) -derivedDataPath $(DERIVED) \
              -destination 'platform=macOS,arch=arm64'
 
-.PHONY: fetch-nvim test perf app run lint clean
+.PHONY: fetch-nvim fetch-fixtures verify-nvim test perf app run self-test lint clean
 
 ## Download the pinned Neovim release into Vendor/nvim (checksum verified).
 fetch-nvim:
 	scripts/fetch-nvim.sh
+
+## Download the tree-sitter grammar that verify-nvim compiles (checksum verified).
+fetch-fixtures:
+	scripts/fetch-test-fixtures.sh
+
+## Check the Neovim inside the debug app against SPEC.md BUND-2: hardened runtime,
+## working LuaJIT, and loading a parser compiled on this machine.
+verify-nvim: app
+	scripts/verify-bundled-nvim.sh
 
 ## Run the package tests. Fetches the pinned Neovim first if it is not already
 ## there, because the integration tests run against it.
@@ -30,6 +39,15 @@ app:
 ## Build and launch the app.
 run: app
 	open $(APP)
+
+## Launch the debug app, have it type into its own window, and save what it shows
+## to SELF_TEST_DIR/frame.png with a report beside it. A self-test launch always
+## starts Neovim with --clean, so it never touches a real configuration.
+SELF_TEST_DIR ?= $(DERIVED)/self-test
+self-test: app
+	rm -rf $(SELF_TEST_DIR) && mkdir -p $(SELF_TEST_DIR)
+	NEOMAC_SELF_TEST="$(abspath $(SELF_TEST_DIR))" $(APP)/Contents/MacOS/NeoMac
+	cat $(SELF_TEST_DIR)/report.txt
 
 ## Check formatting and lint rules.
 lint:
