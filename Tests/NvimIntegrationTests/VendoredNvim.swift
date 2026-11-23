@@ -45,6 +45,11 @@ enum VendoredNvim {
 
   /// Runs the vendored Neovim with the given arguments and returns its standard output.
   static func run(_ arguments: [String]) throws -> String {
+    String(decoding: try runBytes(arguments), as: UTF8.self)
+  }
+
+  /// Runs the vendored Neovim with the given arguments and returns its standard output.
+  static func runBytes(_ arguments: [String]) throws -> [UInt8] {
     let process = Process()
     process.executableURL = try executable()
     process.arguments = arguments
@@ -55,6 +60,6 @@ enum VendoredNvim {
     try process.run()
     let data = output.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
-    return String(decoding: data, as: UTF8.self)
+    return Array(data)
   }
 }

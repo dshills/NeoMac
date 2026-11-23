@@ -34,13 +34,15 @@ let package = Package(
       swiftSettings: strict),
 
     .testTarget(name: "MsgPackTests", dependencies: ["MsgPack"], swiftSettings: strict),
-    .testTarget(name: "NvimRPCTests", dependencies: ["NvimRPC"], swiftSettings: strict),
+    .testTarget(
+      name: "NvimRPCTests", dependencies: ["MsgPack", "NvimRPC"], swiftSettings: strict),
     .testTarget(name: "NvimUITests", dependencies: ["NvimUI"], swiftSettings: strict),
     .testTarget(name: "KeyInputTests", dependencies: ["KeyInput"], swiftSettings: strict),
     .testTarget(name: "CLIProtocolTests", dependencies: ["CLIProtocol"], swiftSettings: strict),
     .testTarget(name: "NeoMacRenderTests", dependencies: ["NeoMacRender"], swiftSettings: strict),
     .testTarget(
-      name: "NvimIntegrationTests", dependencies: ["NvimRPC", "NvimUI"], swiftSettings: strict),
+      name: "NvimIntegrationTests", dependencies: ["MsgPack", "NvimRPC", "NvimUI"],
+      swiftSettings: strict),
   ],
   swiftLanguageModes: [.v6]
 )
