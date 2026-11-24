@@ -62,3 +62,44 @@ public enum GridSize {
     )
   }
 }
+
+/// A request to open files, from Finder, the Dock, `open -a`, File ▸ Open… or a drop
+/// (SPEC.md OPEN-1 to OPEN-4).
+public enum OpenRequest {
+  /// The working directory of the server a request's files are opened in (OPEN-2): the
+  /// folder itself when the first item is a folder, otherwise the folder that contains
+  /// the first file. Nil when there are no files.
+  public static func workingDirectory(
+    for paths: [String], isDirectory: (String) -> Bool
+  ) -> String? {
+    guard let first = paths.first else { return nil }
+    if isDirectory(first) { return first }
+    let parent = (first as NSString).deletingLastPathComponent
+    return parent.isEmpty ? "/" : parent
+  }
+
+  /// `workingDirectory(for:isDirectory:)` asking the file system.
+  public static func workingDirectory(for paths: [String]) -> String? {
+    workingDirectory(for: paths) { path in
+      var isDirectory: ObjCBool = false
+      return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+        && isDirectory.boolValue
+    }
+  }
+
+  /// Where an open request's files go.
+  public enum Destination: Equatable, Sendable {
+    /// A new editor window whose server is given the files as arguments (OPEN-2).
+    case newWindow
+    /// The frontmost editor window, by `:drop` (OPEN-3).
+    case frontmostWindow
+  }
+
+  /// OPEN-3: the frontmost window takes the files only when the setting says so and
+  /// there is a frontmost editor window attached to a server.
+  public static func destination(
+    setting: Settings.OpenFilesIn, frontmostIsAttached: Bool
+  ) -> Destination {
+    setting == .frontmostWindow && frontmostIsAttached ? .frontmostWindow : .newWindow
+  }
+}

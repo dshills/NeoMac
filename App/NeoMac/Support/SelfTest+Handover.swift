@@ -52,7 +52,7 @@
       await wait { access(socket, F_OK) == 0 }
 
       // A window on a spawned server, which then restarts.
-      guard let window = windows.newWindow(serverArguments: serverArguments) else {
+      guard case .opened(let window) = await windows.open(WindowRequest()) else {
         report.append("no window for the handover checks")
         return false
       }
@@ -88,7 +88,7 @@
       let alertsBefore = windows.alertsShown.count
       let again = await windows.openExternal(
         address: "/tmp/../tmp/neomac-self-test-\(getpid()).sock")
-      if case .alreadyOpen(let found) = again {
+      if case .alreadyOpen(let found, _) = again {
         check("duplicate: the window already on the server is found", found === attached)
       } else {
         check("duplicate: refused", false)
@@ -129,7 +129,7 @@
 
       // A spawned window sent to the external server with `:connect`. Its own server is
       // left running by NeoMac; `:connect!` has Neovim stop it, so none is left behind.
-      guard let mover = windows.newWindow(serverArguments: serverArguments) else {
+      guard case .opened(let mover) = await windows.open(WindowRequest()) else {
         report.append("no window for the :connect check")
         return false
       }

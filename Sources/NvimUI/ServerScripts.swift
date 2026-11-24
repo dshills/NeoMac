@@ -26,6 +26,26 @@ public enum ServerScripts {
     return ok
     """
 
+  /// Opens a file with `:drop`, its path escaped as by `fnameescape()` (SPEC.md OPEN-3,
+  /// MOUSE-6). If Neovim refuses, it says why in its own message area, as for a menu
+  /// command. Nothing is defined in the server.
+  ///
+  /// Returns the `nvim_exec_lua` parameters. The call's result is true when the file was
+  /// opened.
+  public static func dropFile(_ path: String) -> [MsgPackValue] {
+    [.string(dropFileSource), [.string(path)]]
+  }
+
+  static let dropFileSource = """
+    local ok, err = pcall(vim.cmd, "drop " .. vim.fn.fnameescape((...)))
+    if not ok then
+      local text = tostring(err)
+      text = text:match("Vim%b():(.*)") or text:match("^[^:]+:%d+: (.*)") or text
+      vim.api.nvim_echo({ { text } }, true, { err = true })
+    end
+    return ok
+    """
+
   /// Installs the autocommands that report the current buffer to this UI (SPEC.md WIN-6).
   ///
   /// Whatever buffer an event fired for, each report describes the buffer the user is in,

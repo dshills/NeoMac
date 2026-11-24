@@ -222,3 +222,59 @@ func aConfigurationThatSetsBackgroundWinsOverTheValueSetBeforeAttach() async thr
   // One that sets it wins.
   #expect(try await background(config: "vim.o.background = 'light'") == "light")
 }
+
+// MARK: - Dropped and opened files (OPEN-3, MOUSE-6)
+
+@Test(.timeLimit(.minutes(1)))
+func droppedFilesAreOpenedInOrderWhateverTheirNames() async throws {
+  let created = NSTemporaryDirectory() + "neomac-test-\(UUID().uuidString)"
+  try FileManager.default.createDirectory(atPath: created, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(atPath: created) }
+  // The directory as Neovim will name it: the temporary directory is behind a link.
+  let resolved = try #require(realpath(created, nil))
+  defer { free(resolved) }
+  let directory = String(cString: resolved)
+
+  // Names that mean something to the command line if they are not escaped.
+  let names = [
+    "plain.txt", "two words.txt", "percent%and#hash.txt", "bar|pipe.txt", "back\\slash.txt",
+    "+plus.txt", "quote'and\"double.txt", "dollar$HOME.txt", "tab\there.txt", "ünïcödé.txt",
+    "-dash.txt", "star*.txt", "[brackets].txt", "`ticks`.txt",
+  ]
+  var paths: [String] = []
+  for (index, name) in names.enumerated() {
+    let path = directory + "/" + name
+    #expect(
+      FileManager.default.createFile(atPath: path, contents: Data("file \(index)\n".utf8)))
+    paths.append(path)
+  }
+
+  let nvim = try await AttachedNvim.start()
+  for (index, path) in paths.enumerated() {
+    let opened = try await nvim.request("nvim_exec_lua", ServerScripts.dropFile(path))
+    #expect(opened == true, "drop failed for \(names[index])")
+    // That file, and no other, is now the current buffer.
+    #expect(try await nvim.request("nvim_eval", ["expand('%:p')"]) == .string(path))
+    #expect(
+      try await nvim.request("nvim_buf_get_lines", [0, 0, 1, false]) == [.string("file \(index)")])
+  }
+  // One buffer per file, in the order they were dropped.
+  let listed = try await nvim.request(
+    "nvim_eval", ["map(getbufinfo({'buflisted': 1}), 'v:val.name')"])
+  #expect(listed.arrayValue?.compactMap(\.stringValue).filter { $0.hasPrefix(directory) } == paths)
+
+  // A file already open is gone back to, not opened a second time.
+  let count = try await nvim.request("nvim_eval", ["len(getbufinfo({'buflisted': 1}))"])
+  #expect(try await nvim.request("nvim_exec_lua", ServerScripts.dropFile(paths[0])) == true)
+  #expect(try await nvim.request("nvim_eval", ["expand('%:p')"]) == .string(paths[0]))
+  #expect(try await nvim.request("nvim_eval", ["len(getbufinfo({'buflisted': 1}))"]) == count)
+
+  // With unsaved changes that cannot be hidden, Neovim opens the file in a split
+  // rather than refuse; nothing is lost and nothing is raised.
+  try await nvim.request("nvim_buf_set_lines", [0, 0, -1, false, ["changed"]])
+  _ = try await nvim.request("nvim_command", ["set nohidden"])
+  #expect(try await nvim.request("nvim_exec_lua", ServerScripts.dropFile(paths[1])) == true)
+  #expect(try await nvim.request("nvim_eval", ["expand('%:p')"]) == .string(paths[1]))
+  #expect(try await nvim.request("nvim_eval", ["winnr('$')"]) == 2)
+  nvim.session.rpc.send("nvim_command", ["qa!"])
+}

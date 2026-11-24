@@ -49,8 +49,11 @@ let package = Package(
       name: "NvimUITests", dependencies: ["MsgPack", "NvimRPC", "NvimUI", "NvimTestSupport"],
       swiftSettings: strict),
     .testTarget(name: "KeyInputTests", dependencies: ["KeyInput"], swiftSettings: strict),
-    .testTarget(name: "NeoMacCoreTests", dependencies: ["NeoMacCore"], swiftSettings: strict),
-    .testTarget(name: "CLIProtocolTests", dependencies: ["CLIProtocol"], swiftSettings: strict),
+    .testTarget(
+      name: "NeoMacCoreTests", dependencies: ["NeoMacCore", "CLIProtocol"], swiftSettings: strict),
+    // Depends on the tool as well, so that the tool is built before the tests that run it.
+    .testTarget(
+      name: "CLIProtocolTests", dependencies: ["CLIProtocol", "NeoMacCLI"], swiftSettings: strict),
     .testTarget(
       name: "NeoMacRenderTests", dependencies: ["MsgPack", "NvimUI", "NeoMacRender"],
       swiftSettings: strict),

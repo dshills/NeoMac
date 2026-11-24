@@ -1,13 +1,23 @@
 import AppKit
+import CLIProtocol
 import NeoMacCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
   let settings = Settings()
-  private(set) lazy var windows = WindowManager(settings: settings)
+  private(set) lazy var windows: WindowManager = {
+    #if DEBUG
+      if SelfTest.isRequested { return SelfTest.makeWindowManager(settings: settings) }
+    #endif
+    return WindowManager(settings: settings)
+  }()
   private var appearance: AppearanceController?
   private var settingsObserver: (any NSObjectProtocol)?
   private var shortcutsInMenu = MenuShortcuts()
+  private var cliHandler: CLIRequestHandler?
+  /// True once files have been asked for, at launch or later: a launch that opens files
+  /// opens no empty window as well (SPEC.md WIN-2).
+  private var hasOpenRequest = false
 
   static var appVersion: String {
     Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
@@ -32,21 +42,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
       }
     }
 
-    var arguments: [String] = []
     #if DEBUG
-      // The self-test types keys, so it only ever runs against a clean Neovim.
-      if SelfTest.isRequested { arguments = SelfTest.serverArguments }
+      if SelfTest.isRequested {
+        // The self-test types keys, so it only ever runs against a clean Neovim, with
+        // the app's own environment and a command-line socket of its own.
+        cliHandler = CLIRequestHandler.start(windows: windows, socketPath: SelfTest.socketPath)
+        Task {
+          _ = await windows.open(WindowRequest())
+          SelfTest.runIfRequested(delegate: self)
+        }
+        return
+      }
     #endif
-    // Launched without files: one new window (SPEC.md WIN-2).
-    windows.newWindow(serverArguments: arguments)
-    #if DEBUG
-      SelfTest.runIfRequested(delegate: self)
-    #endif
+
+    cliHandler = CLIRequestHandler.start(windows: windows)
+    let launchedByCLI = LaunchArguments.isLaunchedByCLI(CommandLine.arguments)
+    // The login shell's environment is wanted for every window but the command-line
+    // tool's, so it is fetched now unless the tool is what started the app (ENV-4).
+    if !launchedByCLI { windows.loginEnvironment.start() }
+    // Launched without files and not by the tool: one new window (SPEC.md WIN-2). Files
+    // the app was launched to open have been asked for by now; the turn of the run loop
+    // is for the case that they have not quite.
+    DispatchQueue.main.async { [self] in
+      guard !launchedByCLI, !hasOpenRequest, windows.controllers.isEmpty else { return }
+      Task { await windows.newWindow() }
+    }
+  }
+
+  /// Files from Finder, the Dock or `open -a` (SPEC.md OPEN-1).
+  func application(_ application: NSApplication, open urls: [URL]) {
+    let paths = urls.filter(\.isFileURL).map(\.path)
+    guard !paths.isEmpty else { return }
+    hasOpenRequest = true
+    Task { await windows.openFiles(paths) }
   }
 
   private func rebuildMenu() {
     shortcutsInMenu = settings.menuShortcuts
     NSApp.mainMenu = MainMenu.make(shortcuts: shortcutsInMenu)
+  }
+
+  /// The command-line socket goes with the app, so that the tool finds no stale one.
+  func applicationWillTerminate(_ notification: Notification) {
+    cliHandler?.stop()
   }
 
   /// NeoMac keeps running with no editor windows (SPEC.md WIN-1).
@@ -56,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
   /// Activating the app with no editor windows opens one (SPEC.md WIN-1).
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-    if windows.controllers.isEmpty { windows.newWindow() }
+    if windows.controllers.isEmpty { Task { await windows.newWindow() } }
     return true
   }
 
@@ -73,19 +111,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     switch command {
     case .copy:
       // Only when there is a selection to copy.
-      let mode = frontController?.modeName
-      return mode == "visual" || mode == "visual_select"
-    case .save, .close, .closeWindow, .paste, .bigger, .smaller, .actualSize:
+      guard let front = frontController, front.acceptsCommands else { return false }
+      return front.modeName == "visual" || front.modeName == "visual_select"
+    case .save, .close, .paste:
+      // These run a command in the server: not while the window has none (OPEN-3).
+      return frontController?.acceptsCommands == true
+    case .closeWindow, .bigger, .smaller, .actualSize:
       return frontController != nil
-    case .acknowledgements, .checkForUpdates, .open:
-      return false  // arrive in later phases
+    case .acknowledgements, .checkForUpdates:
+      return false  // arrive in a later phase
     default:
       return true
     }
   }
 
   @objc func newWindow(_ sender: Any?) {
-    windows.newWindow()
+    Task { await windows.newWindow() }
   }
 
   @objc func saveBuffer(_ sender: Any?) {
@@ -140,7 +181,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
   @objc func showAcknowledgements(_ sender: Any?) {}
   @objc func checkForUpdates(_ sender: Any?) {}
-  @objc func openDocument(_ sender: Any?) {}
+
+  /// File ▸ Open…: the standard panel, for any number of files and folders; what is
+  /// chosen is opened as files from Finder are (SPEC.md OPEN-4).
+  @objc func openDocument(_ sender: Any?) {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = true
+    panel.allowsMultipleSelection = true
+    panel.resolvesAliases = true
+    guard panel.runModal() == .OK else { return }
+    let paths = panel.urls.map(\.path)
+    Task { await windows.openFiles(paths) }
+  }
 
   /// File ▸ Connect to Server… (SPEC.md PROC-14).
   @objc func connectToServer(_ sender: Any?) {

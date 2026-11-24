@@ -63,6 +63,11 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
   var onClosed: ((EditorWindowController) -> Void)?
   /// Called when a close that was requested did not happen: the user cancelled the prompt.
   var onCloseCancelled: (() -> Void)?
+  /// Called each time the window has attached to a server.
+  var onAttached: (() -> Void)?
+  /// Called once, when the window has closed, with the status `neomac --wait` exits
+  /// with (SPEC.md CLI-5).
+  private var closeObservers: [(Int32) -> Void] = []
 
   /// Asks whether another editor window is attached to an address (SPEC.md PROC-17).
   var isAddressInUse: ((ServerAddress, EditorWindowController) -> Bool)?
@@ -159,6 +164,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       self?.gridSizeChanged(columns: columns, rows: rows)
     }
     view.onMouse = { [weak self] input in self?.sendMouse(input) }
+    view.onDrop = { [weak self] paths in self?.dropFiles(paths) }
     cursor.onChange = { [weak self] display in self?.view.setCursorDisplay(display) }
 
     // Key handling and animation follow the settings, the keyboard layout and the
@@ -348,6 +354,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       // windows are placed only when asked for again.
       session?.rpc.send("nvim_exec_lua", ServerScripts.resendFloatPositions())
     }
+    onAttached?()
     // The autocommands that report the current buffer, for the proxy icon (WIN-6). The
     // first report comes at once, for whatever buffer is current now.
     session?.rpc.send(
@@ -584,6 +591,36 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     session?.rpc.send("nvim_exec_lua", ServerScripts.runCommand(command))
   }
 
+  /// True while the window is attached to a server that takes commands: menu items that
+  /// run a command are enabled, and opened files can go to it (SPEC.md OPEN-3).
+  var acceptsCommands: Bool { state == .attached }
+
+  /// Opens files in this window's server with `:drop`, in order (SPEC.md OPEN-3,
+  /// MOUSE-6). Neovim reports a file it will not open in its own message area.
+  func dropFiles(_ paths: [String]) {
+    guard state == .attached, let session else { return }
+    for path in paths {
+      // Sent in order on one channel, so they are carried out in order.
+      session.rpc.send("nvim_exec_lua", ServerScripts.dropFile(path))
+    }
+  }
+
+  /// Shows a warning in Neovim's message area and history (SPEC.md ENV-3).
+  func echoWarning(_ text: String) {
+    guard state == .attached else { return }
+    session?.rpc.send("nvim_echo", [[[.string(text), "WarningMsg"]], true, [:]])
+  }
+
+  /// Has `observer` called when the window has closed, with the status a waiting
+  /// `neomac` exits with. Called at once if the window has closed already.
+  func whenClosed(_ observer: @escaping (Int32) -> Void) {
+    if state == .closed {
+      observer(attachmentEnd.cliStatus)
+    } else {
+      closeObservers.append(observer)
+    }
+  }
+
   /// Edit ▸ Copy: yanks the selection to the system clipboard.
   func copySelection() {
     sendInput("\"+y")
@@ -817,6 +854,9 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     window.delegate = nil
     window.close()
     onClosed?(self)
+    let observers = closeObservers
+    closeObservers = []
+    for observer in observers { observer(attachmentEnd.cliStatus) }
   }
 
   // MARK: - Key window

@@ -21,6 +21,8 @@ final class EditorView: NSView {
   var onInput: ((String) -> Void)?
   /// Called with input for `nvim_input_mouse`.
   var onMouse: ((MouseInput) -> Void)?
+  /// Files dropped on the view from Finder, as paths, in the order given.
+  var onDrop: (([String]) -> Void)?
   /// Whether Neovim wants mouse button events (`mouse_on` / `mouse_off`).
   var mouseEnabled = false
   var mouse = MouseTracker()
@@ -57,6 +59,7 @@ final class EditorView: NSView {
     renderer = try GridRenderer(device: device, fontSet: fontSet, scale: 2)
     super.init(frame: frame)
     wantsLayer = true
+    registerForFileDrops()
     layerContentsRedrawPolicy = .never
     metalLayer.device = device
     metalLayer.pixelFormat = GridRenderer.pixelFormat

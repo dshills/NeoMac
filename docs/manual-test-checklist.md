@@ -102,7 +102,21 @@ Format: `- [ ] REQ-ID — what to do — what must be observed`
 
 ## opening files, environment and the CLI (SPEC section 14)
 
-_No items yet._
+- [ ] OPEN-1 — In Finder, Open With on a `.txt` file, a `.swift` file, a file with no extension and a folder each lists NeoMac. Choosing it opens the item. `open -a NeoMac somefile` and dropping a file on the Dock icon do the same. Launching NeoMac by opening a file opens only that window, not an empty one as well (WIN-2).
+- [ ] OPEN-2 — With "Open files from Finder in" at New window, select two files in one folder and open them with NeoMac — one new window, `:args` lists both, and `:pwd` is their folder. Open a folder — `:pwd` is the folder itself.
+- [ ] OPEN-3 — With the setting at Frontmost window, open a file from Finder — it opens in the frontmost editor window (`:ls` shows the earlier buffers too). With no editor window open, it opens a new window. While a window shows the failure sheet, File ▸ Save, File ▸ Close, Edit ▸ Copy and Edit ▸ Paste are disabled.
+- [ ] OPEN-4 — File ▸ Open… shows the standard panel; choosing several files and a folder opens them as OPEN-2 or OPEN-3 says for the current setting. Cancel does nothing.
+- [ ] MOUSE-6 — Drag two files from Finder onto an editor window, one of them with a space and a `%` in its name — both open in that window in the order dragged, and the last is the current buffer.
+- [ ] ENV-1 — Launch NeoMac from the Dock: `:echo $PATH` matches `echo $PATH` in a new terminal's login shell (for example it has `/opt/homebrew/bin`). From a terminal, `FOO=bar neomac` — in that window `:echo $FOO` prints `bar`.
+- [ ] ENV-3 — With a login shell whose startup file runs `sleep 10` (or `exit 1`), launch NeoMac from the Dock — the first window opens after about 5 seconds and shows one warning that the shell environment could not be loaded (`:messages` has it once); a second window shows none.
+- [ ] ENV-4 — With that same slow startup file, quit NeoMac and run `neomac somefile` from a terminal — the window opens without the 5-second wait and with no warning.
+- [ ] CLI-1 — `ln -s /Applications/NeoMac.app/Contents/Resources/bin/neomac /usr/local/bin/neomac`, then `neomac --version` prints the app's version and `neomac --help` the synopsis.
+- [ ] CLI-3 — In a project directory, `neomac src/main.c README.md` — one new window with both files (`:args`), and `:pwd` is the directory the command was run in.
+- [ ] CLI-4 — Quit NeoMac, then `neomac file` — NeoMac starts and shows only that window (no empty second window). Checked also with the app in `/Applications` after a fresh download (quarantined).
+- [ ] CLI-5 — `GIT_EDITOR="neomac --wait" git commit` — git waits while the message is edited and commits when the window is closed with `:wq`. `neomac --wait x; echo $?` prints `3` after `:cq 3`, `0` after `:q`. Kill the window's `nvim` with `kill -9` — the failure sheet appears, and the command returns `137` only when the sheet is closed. `:restart` in the waited-for window does not end the wait.
+- [ ] CLI-6 — `neomac -- -u NONE` opens a window in which `:scriptnames` shows no user configuration.
+- [ ] CLI-7 — With `nvim --headless --listen /tmp/second.sock` running, `neomac --server /tmp/second.sock` opens a window on it; from `/tmp`, `neomac --server second.sock` does too. Running it again while that window is open brings the window to the front with the "already open" alert, and the command exits 69. `neomac --server /tmp/second.sock file`, `--wait --server …` and `--server … -- -R` each print a usage error and exit 64.
+- [ ] CLI-9 — `stat -f %Lp ~/Library/Application\ Support/NeoMac/cli.sock` prints `600`. `sudo -u nobody nc -U ~/Library/Application\ Support/NeoMac/cli.sock` cannot connect or is dropped at once and no window opens. With `~/Library/Application Support/NeoMac` made read-only before launch, NeoMac shows one alert that the command-line tool is unavailable, with the system's error text, and otherwise works.
 
 ## settings, configuration and appearance (SPEC section 15)
 

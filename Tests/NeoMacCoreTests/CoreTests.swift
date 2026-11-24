@@ -221,3 +221,39 @@ private final class Counter: @unchecked Sendable {
   #expect(!blink.isOn(at: 11.51))
   #expect(close(blink.nextChange(after: 10.8), 11.5))
 }
+
+// MARK: - Open requests (SPEC.md OPEN-2, OPEN-3)
+
+@Test func theWorkingDirectoryOfAnOpenRequestComesFromItsFirstItem() {
+  let folders: Set<String> = ["/work/project", "/"]
+  func directory(_ paths: [String]) -> String? {
+    OpenRequest.workingDirectory(for: paths) { folders.contains($0) }
+  }
+  // A file: the folder that contains it.
+  #expect(directory(["/work/project/src/main.swift", "/elsewhere/b.txt"]) == "/work/project/src")
+  // A folder: the folder itself, whatever follows.
+  #expect(directory(["/work/project", "/elsewhere/b.txt"]) == "/work/project")
+  // Only the first item counts.
+  #expect(directory(["/elsewhere/b.txt", "/work/project"]) == "/elsewhere")
+  #expect(directory(["/top.txt"]) == "/")
+  #expect(directory(["/"]) == "/")
+  #expect(directory([]) == nil)
+  // Asking the file system: a directory that exists, and a file in it.
+  let temporary = NSTemporaryDirectory()
+  let resolved = (temporary as NSString).standardizingPath
+  #expect(OpenRequest.workingDirectory(for: [resolved]) == resolved)
+  #expect(OpenRequest.workingDirectory(for: [resolved + "/no-such-file.txt"]) == resolved)
+}
+
+@Test func filesGoToTheFrontmostWindowOnlyWhenTheSettingSaysSoAndThereIsOne() {
+  #expect(
+    OpenRequest.destination(setting: .newWindow, frontmostIsAttached: true) == .newWindow)
+  #expect(
+    OpenRequest.destination(setting: .newWindow, frontmostIsAttached: false) == .newWindow)
+  #expect(
+    OpenRequest.destination(setting: .frontmostWindow, frontmostIsAttached: true)
+      == .frontmostWindow)
+  // No editor window, or one attached to no server: a new window after all.
+  #expect(
+    OpenRequest.destination(setting: .frontmostWindow, frontmostIsAttached: false) == .newWindow)
+}

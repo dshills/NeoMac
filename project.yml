@@ -47,6 +47,15 @@ targets:
         product: NeoMacRender
       - package: NeoMacKit
         product: NeoMacCore
+      - package: NeoMacKit
+        product: CLIProtocol
+      # SPEC.md CLI-1: the command-line tool, at Contents/Resources/bin/neomac.
+      - target: NeoMacTool
+        embed: true
+        link: false
+        copy:
+          destination: resources
+          subpath: bin
     postBuildScripts:
       # SPEC.md BUND-1: the official Neovim release, unmodified, inside the bundle.
       - name: Embed Neovim
@@ -89,6 +98,30 @@ targets:
           NEOMAC_SIGN_NVIM_IN_BUILD: YES
         Release:
           NEOMAC_SIGN_NVIM_IN_BUILD: NO
+
+  # The neomac command-line tool. The same sources as the package's NeoMacCLI target; it
+  # is a target here too so that Xcode builds it into the app bundle. The target is not
+  # called "neomac": on a case-insensitive volume its build directory would be the app
+  # target's.
+  NeoMacTool:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Sources/neomac
+    dependencies:
+      - package: NeoMacKit
+        product: CLIProtocol
+    settings:
+      base:
+        PRODUCT_NAME: neomac
+        # Not "neomac": on a case-insensitive volume that module would collide with
+        # the app's module "NeoMac".
+        PRODUCT_MODULE_NAME: NeoMacCLI
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+        ENABLE_HARDENED_RUNTIME: NO
+        SKIP_INSTALL: YES
 
 schemes:
   NeoMac:

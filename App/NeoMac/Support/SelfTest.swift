@@ -3,6 +3,7 @@
   import CoreGraphics
   import ImageIO
   import Metal
+  import NeoMacCore
   import NvimUI
   import UniformTypeIdentifiers
 
@@ -25,11 +26,29 @@
     /// No user configuration, no plugins from user directories, no shada, no swap file.
     static let serverArguments = ["--clean", "-n"]
 
+    /// The window manager of a self-test launch: every server it starts is a clean
+    /// Neovim, and the login shell, and with it the user's startup files, is never run;
+    /// the app's own environment stands in for the shell's.
+    static func makeWindowManager(settings: NeoMacCore.Settings) -> WindowManager {
+      let own = ProcessInfo.processInfo.environment
+      return WindowManager(
+        settings: settings,
+        loginEnvironment: LoginEnvironmentSource { .init(environment: own, succeeded: true) },
+        argumentsForEveryServer: serverArguments)
+    }
+
+    /// The socket the self-test's command-line checks use, so that a NeoMac the user has
+    /// running keeps its own.
+    static var socketPath: String {
+      (ProcessInfo.processInfo.environment["NEOMAC_SELF_TEST"] ?? NSTemporaryDirectory())
+        + "/cli.sock"
+    }
+
     static func runIfRequested(delegate: AppDelegate) {
       guard let directory = ProcessInfo.processInfo.environment["NEOMAC_SELF_TEST"],
         !directory.isEmpty
       else { return }
-      Task {
+      Task { @MainActor in
         var report: [String] = []
         /// Writes the report and ends the process. `exit` runs no `defer`, so every way
         /// out goes through here.
@@ -249,8 +268,10 @@
         guard controller.state == .closed else { finish(1) }
 
         let handover = await checkHandover(delegate: delegate, report: &report)
+        let files = await checkFilesAndCLI(
+          delegate: delegate, directory: directory, report: &report)
         report.append("windows left at the end: \(delegate.windows.controllers.count)")
-        finish(handover && delegate.windows.controllers.isEmpty ? 0 : 1)
+        finish(handover && files && delegate.windows.controllers.isEmpty ? 0 : 1)
       }
     }
 

@@ -2,20 +2,45 @@ import AppKit
 import Metal
 import NeoMacCore
 import NvimRPC
+import NvimUI
+
+/// What a new editor window with a spawned server is opened on.
+struct WindowRequest {
+  /// Files for Neovim to open, as its arguments.
+  var files: [String] = []
+  /// Arguments for Neovim beyond those the settings give: the ones after `--` on the
+  /// command line (SPEC.md CLI-6).
+  var nvimArguments: [String] = []
+  /// The server's working directory; the home directory when nil.
+  var workingDirectory: String?
+  /// Who asked, which decides the server's environment (SPEC.md ENV-1).
+  var origin = LoginEnvironmentSource.Origin.app
+}
 
 /// The editor windows: opening them, knowing which is in front, and closing them all when
 /// the app quits (SPEC.md WIN-1 to WIN-3, PROC-13).
 @MainActor
 final class WindowManager {
   private let settings: Settings
+  /// The login shell's environment, worked out once, and only if a window that is not
+  /// from the command-line tool needs it (SPEC.md ENV-2, ENV-4).
+  let loginEnvironment: LoginEnvironmentSource
+  /// Arguments given to every server this manager starts, ahead of a request's own. Empty
+  /// except in a self-test, which must never meet the user's configuration.
+  private let argumentsForEveryServer: [String]
   private(set) var controllers: [EditorWindowController] = []
   /// True between the user asking to quit and every window having closed or one refusing.
   private var isTerminating = false
   /// True while `applicationShouldTerminate` is asking each window to close.
   private var isAskingWindows = false
 
-  init(settings: Settings) {
+  init(
+    settings: Settings, loginEnvironment: LoginEnvironmentSource = LoginEnvironmentSource(),
+    argumentsForEveryServer: [String] = []
+  ) {
     self.settings = settings
+    self.loginEnvironment = loginEnvironment
+    self.argumentsForEveryServer = argumentsForEveryServer
   }
 
   /// The editor window menu actions apply to.
@@ -24,44 +49,61 @@ final class WindowManager {
       ?? controllers.first { $0.window.isMainWindow } ?? controllers.last
   }
 
-  /// Opens an editor window with a new spawned server (SPEC.md WIN-3).
-  /// - Parameter serverArguments: arguments for Neovim beyond those the settings give.
+  /// What became of a request to open a window.
+  enum OpenOutcome {
+    case opened(EditorWindowController)
+    /// No window was opened; the user has been told why, in these words.
+    case failed(String)
+  }
+
+  /// Opens an editor window with a new spawned server (SPEC.md WIN-3), as File ▸ New
+  /// Window does.
   @discardableResult
-  func newWindow(serverArguments: [String] = []) -> EditorWindowController? {
+  func newWindow() async -> EditorWindowController? {
+    if case .opened(let controller) = await open(WindowRequest()) { return controller }
+    return nil
+  }
+
+  /// Opens an editor window with a new spawned server.
+  ///
+  /// A window that is not from the command-line tool waits here for the login shell's
+  /// environment, which has its own time limit (SPEC.md ENV-2).
+  func open(_ request: WindowRequest) async -> OpenOutcome {
+    let environment = await loginEnvironment.environment(for: request.origin)
     let server: ServerLauncher.Server
     do {
-      server = try ServerLauncher.launch(settings: settings, cliArguments: serverArguments)
+      server = try ServerLauncher.launch(
+        settings: settings, files: request.files,
+        cliArguments: argumentsForEveryServer + request.nvimArguments,
+        environment: environment, workingDirectory: request.workingDirectory)
     } catch ServerCommand.Failure.notExecutable(let path) {
       // SPEC.md BUND-3: name the path; never fall back to the bundled binary.
-      alert(
-        "Neovim cannot be started",
-        "\(path) does not exist or is not an executable file. "
-          + "Check the Neovim binary setting.")
-      return nil
+      return .failed(
+        alert(
+          "Neovim cannot be started",
+          "\(path) does not exist or is not an executable file. "
+            + "Check the Neovim binary setting."))
     } catch let failure as POSIXFailure {
       // SPEC.md PROC-15: the binary and the system's error text.
       let path = settings.nvimPath.isEmpty ? ServerLauncher.bundledNvimPath : settings.nvimPath
-      alert("Neovim cannot be started", "\(path): \(failure.message)")
-      return nil
+      return .failed(alert("Neovim cannot be started", "\(path): \(failure.message)"))
     } catch {
-      alert("Neovim cannot be started", "\(error)")
-      return nil
+      return .failed(alert("Neovim cannot be started", "\(error)"))
     }
 
-    return open(.spawned(server)) {
+    return makeWindow(.spawned(server)) {
       server.transport.close()
       server.child.terminate()
     }
   }
 
   /// Creates the window for a server and starts attaching to it.
-  private func open(
+  private func makeWindow(
     _ origin: EditorWindowController.Origin, onFailure cleanUp: () -> Void
-  ) -> EditorWindowController? {
+  ) -> OpenOutcome {
     guard let device = MTLCreateSystemDefaultDevice() else {
       cleanUp()
-      alert("NeoMac cannot draw on this Mac", "No Metal device is available.")
-      return nil
+      return .failed(alert("NeoMac cannot draw on this Mac", "No Metal device is available."))
     }
     do {
       let controller = try EditorWindowController(
@@ -71,13 +113,43 @@ final class WindowManager {
       controller.isAddressInUse = { [weak self] address, asking in
         self?.controller(attachedTo: address, otherThan: asking) != nil
       }
+      controller.onAttached = { [weak self, weak controller] in
+        guard let self, let controller else { return }
+        // Once per launch, in the first window to come up after the capture failed
+        // (SPEC.md ENV-3).
+        Task {
+          if await self.loginEnvironment.takeWarning() {
+            controller.echoWarning(LoginEnvironmentSource.warningText)
+          }
+        }
+      }
       controllers.append(controller)
       controller.start(appVersion: AppDelegate.appVersion)
-      return controller
+      return .opened(controller)
     } catch {
       cleanUp()
-      alert("The editor window could not be created", "\(error)")
-      return nil
+      return .failed(alert("The editor window could not be created", "\(error)"))
+    }
+  }
+
+  // MARK: - Opening files
+
+  /// Handles an open request: files from Finder, the Dock, `open -a` or File ▸ Open…
+  /// (SPEC.md OPEN-1 to OPEN-4). They go to the frontmost window when the setting says so
+  /// and there is one attached to a server; otherwise to one new window, whose server is
+  /// given them all and starts in the first item's folder.
+  func openFiles(_ paths: [String]) async {
+    guard !paths.isEmpty else { return }
+    let front = frontController
+    let destination = OpenRequest.destination(
+      setting: settings.openFilesIn, frontmostIsAttached: front?.acceptsCommands == true)
+    if destination == .frontmostWindow, let front {
+      front.dropFiles(paths)
+      front.window.makeKeyAndOrderFront(nil)
+      NSApp.activate()
+    } else {
+      _ = await open(
+        WindowRequest(files: paths, workingDirectory: OpenRequest.workingDirectory(for: paths)))
     }
   }
 
@@ -95,10 +167,11 @@ final class WindowManager {
   /// What became of a request to open a window on an external server.
   enum ExternalOpen {
     case opened(EditorWindowController)
-    /// The server is already open in this window, which has been brought to the front.
-    case alreadyOpen(EditorWindowController)
-    /// No window was opened; the user has been told why.
-    case failed
+    /// The server is already open in this window, which has been brought to the front;
+    /// the user has been told so, in these words.
+    case alreadyOpen(EditorWindowController, String)
+    /// No window was opened; the user has been told why, in these words.
+    case failed(String)
   }
 
   /// Opens an editor window attached to a server that is already running
@@ -118,21 +191,22 @@ final class WindowManager {
       // One attempt, with five seconds to succeed.
       transport = try await connect(to: address, timeout: .seconds(5))
     } catch {
-      alert(
-        "NeoMac could not connect to Neovim",
-        "\(address.text): \(ConnectError.text(for: error))")
-      return .failed
+      return .failed(
+        alert(
+          "NeoMac could not connect to Neovim",
+          "\(address.text): \(ConnectError.text(for: error))"))
     }
     // Another request for the same address may have got there while this one connected.
     if let existing = controller(attachedTo: address) {
       transport.close()
       return alreadyOpen(address, in: existing)
     }
-    guard
-      let controller = open(
-        .external(transport: transport, address: address), onFailure: { transport.close() })
-    else { return .failed }
-    return .opened(controller)
+    switch makeWindow(
+      .external(transport: transport, address: address), onFailure: { transport.close() })
+    {
+    case .opened(let controller): return .opened(controller)
+    case .failed(let message): return .failed(message)
+    }
   }
 
   private func alreadyOpen(
@@ -140,11 +214,11 @@ final class WindowManager {
   ) -> ExternalOpen {
     controller.window.makeKeyAndOrderFront(nil)
     NSApp.activate()
-    alert(
+    let message = alert(
       "This Neovim server is already open in another window",
       "NeoMac is already attached to \(address.text). That window is now in front.",
       style: .informational)
-    return .alreadyOpen(controller)
+    return .alreadyOpen(controller, message)
   }
 
   /// Quitting closes every window the way its close button does: each server is asked to
@@ -181,17 +255,21 @@ final class WindowManager {
   /// Alerts are skipped in a self-test, which has no one to dismiss them, and recorded.
   private(set) var alertsShown: [String] = []
 
-  private func alert(
+  /// Shows an alert and returns what it said, as one line.
+  @discardableResult
+  func alert(
     _ message: String, _ detail: String, style: NSAlert.Style = .critical
-  ) {
-    alertsShown.append("\(message): \(detail)")
+  ) -> String {
+    let text = "\(message): \(detail)"
+    alertsShown.append(text)
     #if DEBUG
-      if SelfTest.isRequested { return }
+      if SelfTest.isRequested { return text }
     #endif
     let alert = NSAlert()
     alert.alertStyle = style
     alert.messageText = message
     alert.informativeText = detail
     alert.runModal()
+    return text
   }
 }
