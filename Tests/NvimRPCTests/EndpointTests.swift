@@ -200,15 +200,21 @@ private func openDescriptorCount() -> Int {
 }
 
 @Test func aConnectionThatCannotBeMadeInTimeLeaksNoDescriptors() async throws {
-  // An address that does not answer: the attempt can only time out.
+  // An address that does not answer: each attempt can only time out. Other tests open
+  // and close descriptors of their own while this runs, so one attempt's descriptor
+  // cannot be told from theirs; twenty attempts' worth can.
+  let attempts = 20
   let before = openDescriptorCount()
   let started = ContinuousClock.now
-  await #expect(throws: (any Error).self) {
-    try await connect(to: .tcp(host: "10.255.255.1", port: 9), timeout: .milliseconds(300))
+  for _ in 0..<attempts {
+    await #expect(throws: (any Error).self) {
+      try await connect(to: .tcp(host: "10.255.255.1", port: 9), timeout: .milliseconds(100))
+    }
   }
-  #expect(ContinuousClock.now - started < .seconds(3))
-  // The attempt's own thread gives up at the same deadline and closes its socket.
-  #expect(await eventually { openDescriptorCount() <= before })
+  #expect(ContinuousClock.now - started < .seconds(10))
+  // Each attempt's own thread gives up at the same deadline and closes its socket. Had
+  // each left one open there would be twenty more than before.
+  #expect(await eventually { openDescriptorCount() < before + attempts / 2 })
 }
 
 @Test func cancellingTheCallerEndsTheWaitAtOnce() async throws {

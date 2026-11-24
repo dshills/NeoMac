@@ -205,8 +205,10 @@ public final class GridRenderer {
   }
 
   private static func pixelFonts(_ fontSet: FontSet, scale: CGFloat) -> [CTFont] {
-    FontFace.allCases.map {
-      CTFontCreateCopyWithAttributes(fontSet.font($0), fontSet.size * scale, nil, nil)
+    FontSet.withRegistry {
+      FontFace.allCases.map {
+        CTFontCreateCopyWithAttributes(fontSet.font($0), fontSet.size * scale, nil, nil)
+      }
     }
   }
 

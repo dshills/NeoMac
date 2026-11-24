@@ -145,14 +145,20 @@ It is not on by default for two reasons.
   between 48 and 64 ms, PERF-4 between 37 and 55 ms. The runs were made whenever the
   machine had been idle for a minute, with whatever else was on the screen, so what
   differed between them is not known; it is the window server's side of the hand-over.
-- **It did nothing for scrolling.** Frames that take 3 to 4 ms to draw, one for every
-  refresh, were shown a refresh late whatever the margin, up to 6 ms. Three further
-  things were tried for that and measured: a margin based on when the GPU finished
-  the frame (typing got worse, scrolling no better); leaving one refresh without a
-  frame after a late one, to let frames catch up (they were late again within a few
-  frames); and falling back to drawing at once for two seconds after a late frame
-  (that version, measured once, in a run where frames were often late, was at 55 ms
-  for PERF-3 and 49 ms for PERF-4).
+- **It did nothing for scrolling.** With a frame drawn for every refresh, frames were
+  shown a refresh late whatever the margin, up to 6 ms. A scroll frame took 3 to 4 ms
+  from start to hand-over in the app, against under 1 ms for a typed character; but
+  drawing the same frame without a window takes 0.6 ms
+  (`Tests/NeoMacRenderTests/ScrollPerfTests.swift`), so the rest is not drawing. It is
+  most likely the wait for the layer to give up a drawable while earlier frames are
+  still on their way to the screen, which the run now records separately
+  (`DrawableWait`) but which has not been measured yet. Three further things were
+  tried for scrolling and measured: a margin based on when the GPU finished the frame
+  (typing got worse, scrolling no better); leaving one refresh without a frame after
+  a late one, to let frames catch up (they were late again within a few frames); and
+  falling back to drawing at once for two seconds after a late frame (that version,
+  measured once, in a run where frames were often late, was at 55 ms for PERF-3 and
+  49 ms for PERF-4).
 
 So drawing at once stays: its figures are the same from run to run, and its worst case
 is the one in the table above. Drawing late is there to be tried again when the cause
@@ -164,9 +170,10 @@ frame, which refresh it was drawn for and which one it was shown at.
 - **Find out why late-drawn frames sometimes miss their refresh**, and what a frame
   that takes several milliseconds needs in order not to. If that can be made
   dependable, drawing late brings the p99 of PERF-3 to about 35 ms, as measured.
-- **Make scroll frames cheaper to draw.** They take 3 to 4 ms against under 1 ms for a
-  typed character, because every row moves and is rebuilt. Reusing rows that only
-  moved would shorten them, and with them the time each scroll frame is in hand.
+- **Find out where a scroll frame's 3 to 4 ms go.** Not into drawing, which takes
+  0.6 ms. The next measurement run separates the wait for a drawable from the rest.
+  If it is that wait, the question becomes how many drawables the layer keeps and
+  when it hands them back, not how fast the app draws.
 - **Even then PERF-3 as written is not met**: its limit is exactly the two intervals
   the window server takes in the worst case, with no allowance for the app's own time.
   The best figure measured by any means was 34.8 ms against 33.33 ms.

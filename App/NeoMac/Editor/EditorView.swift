@@ -346,6 +346,10 @@ final class EditorView: NSView {
       return
     }
     let drawn = UptimeClock.now()
+    // How long the layer took to give a drawable: when a frame is drawn for every
+    // refresh this, not the drawing, is where the time goes.
+    PerfLog.shared?.record(
+      "DrawableWait", UptimeClock.nanoseconds(fromSeconds: CACurrentMediaTime() - began))
     renderer.encode(into: drawable.texture, commandBuffer: commandBuffer)
     // A paced frame counts from when it began; one drawn at once from now, so that the
     // next keeps a whole refresh interval's distance from the end of this one.

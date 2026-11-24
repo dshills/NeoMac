@@ -36,15 +36,34 @@ public struct FontSet {
   private let fonts: [CTFont]
   private let slanted: [Bool]
 
+  /// Held while Core Text is asked to find or derive a font. Those calls go to the
+  /// system's font registry and wait for its answer; several at once from one process
+  /// have been seen to leave every one of them waiting for good (the test suite, which
+  /// creates fonts on many threads, hung this way about one run in ten). One at a time
+  /// costs the app nothing: it only ever asks from the main thread.
+  private static let registryLock = NSRecursiveLock()
+
+  /// Runs `body` with the font registry to itself. For callers that make registry calls
+  /// of their own, such as registering a font file.
+  public static func withRegistry<Result>(_ body: () throws -> Result) rethrows -> Result {
+    registryLock.lock()
+    defer { registryLock.unlock() }
+    return try body()
+  }
+
   /// The system monospaced font (SPEC.md FONT-1).
   public static func systemMonospaced(size: CGFloat = defaultSize) -> FontSet {
-    FontSet(
-      regular: NSFont.monospacedSystemFont(ofSize: size, weight: .regular) as CTFont,
-      bold: NSFont.monospacedSystemFont(ofSize: size, weight: .bold) as CTFont)
+    withRegistry {
+      FontSet(
+        regular: NSFont.monospacedSystemFont(ofSize: size, weight: .regular) as CTFont,
+        bold: NSFont.monospacedSystemFont(ofSize: size, weight: .bold) as CTFont)
+    }
   }
 
   /// The fonts of an installed family. Returns nil when no family of that name is installed.
   public init?(family: String, size: CGFloat) {
+    Self.registryLock.lock()
+    defer { Self.registryLock.unlock() }
     let attributes = [kCTFontFamilyNameAttribute: family] as CFDictionary
     let descriptor = CTFontDescriptorCreateWithAttributes(attributes)
     let font = CTFontCreateWithFontDescriptor(descriptor, size, nil)
@@ -57,6 +76,8 @@ public struct FontSet {
   /// Builds the set from a regular face, deriving the others from it. `bold` supplies the
   /// bold face for a font whose family Core Text cannot search by trait.
   private init(regular: CTFont, bold explicitBold: CTFont?) {
+    Self.registryLock.lock()
+    defer { Self.registryLock.unlock() }
     func variant(of font: CTFont, _ traits: CTFontSymbolicTraits) -> CTFont? {
       guard let copy = CTFontCreateCopyWithSymbolicTraits(font, 0, nil, traits, traits),
         CTFontGetSymbolicTraits(copy).isSuperset(of: traits)
@@ -117,9 +138,11 @@ public struct FontSet {
 
   /// The same family at another size.
   public func withSize(_ newSize: CGFloat) -> FontSet {
-    FontSet(
-      regular: CTFontCreateCopyWithAttributes(fonts[0], newSize, nil, nil),
-      bold: missingFaces.contains(.bold)
-        ? nil : CTFontCreateCopyWithAttributes(fonts[1], newSize, nil, nil))
+    Self.withRegistry {
+      FontSet(
+        regular: CTFontCreateCopyWithAttributes(fonts[0], newSize, nil, nil),
+        bold: missingFaces.contains(.bold)
+          ? nil : CTFontCreateCopyWithAttributes(fonts[1], newSize, nil, nil))
+    }
   }
 }

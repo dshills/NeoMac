@@ -14,7 +14,8 @@ private let fixtureFont: URL = URL(fileURLWithPath: #filePath)
 
 /// Registers the fixture font, once.
 private let isRegistered: Bool = {
-  CTFontManagerRegisterFontsForURL(fixtureFont as CFURL, .process, nil)
+  // With the registry to itself, like every other call that goes to it.
+  FontSet.withRegistry { _ = CTFontManagerRegisterFontsForURL(fixtureFont as CFURL, .process, nil) }
   return true
 }()
 
