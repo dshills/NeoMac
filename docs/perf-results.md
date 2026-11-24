@@ -5,8 +5,8 @@ TEST-4 asks for PERF-1 to PERF-8 to be met and recorded with the hardware model 
 display's refresh rate before 1.0 is released.
 
 **As measured here, PERF-3 and PERF-6 are not met, and PERF-4 is on its limit: under it
-in three runs of four and over it in one.** The others are met. Why, and what can be
-done, is below.
+in six runs of seven and over it in one, never by more than 0.6 ms either way but
+once.** The others are met. Why, and what can be done, is below.
 
 ## Machine
 
@@ -30,7 +30,7 @@ Not measured: a 120 Hz display, and macOS 15.
 | PERF-1 Idle: CPU time in 10 s | under 50 ms | 12.2 ms | | yes |
 | PERF-2 Key send, p95 | 1 ms | 0.41 ms | 2,611 | yes |
 | PERF-3 Flush to present, p99 | 33.33 ms (2 refresh intervals) | **47.48 ms** | 1,225 | **no** |
-| PERF-4 Key to the frame showing it, p95 | 35.33 ms (2 intervals + 2 ms) | 35.20 ms | 1,000 | **not reliably**: in 3 runs of 4 |
+| PERF-4 Key to the frame showing it, p95 | 35.33 ms (2 intervals + 2 ms) | 35.20 ms | 1,000 | **not reliably**: in 6 runs of 7 |
 | PERF-5 Decode, p95 | 4 ms | 0.49 ms | | yes |
 | PERF-6 Sustained scrolling: flush to present, p99 | 33.33 ms | **48.61 ms** | 2,496 | **no** |
 | PERF-6 Sustained scrolling: keys held / inputs sent / lines Neovim scrolled | all equal (KEY-10) | 1,333 / 1,333 / 1,333 | | yes |
@@ -38,8 +38,29 @@ Not measured: a 120 Hz display, and macOS 15.
 | PERF-8 Memory | 200 MB | 68.5 MB | | yes |
 
 PERF-4 was 32.7, 35.9, 35.2 and 35.2 ms in four runs against a limit of 35.33 ms. The
-table shows the last run. It is not to be counted as met until it is under the limit
-every time.
+table shows the last of those. It is not to be counted as met until it is under the
+limit every time.
+
+### Three more runs, with nothing else running
+
+The four runs above were made between other work. Later the same day the machine was
+left alone and the run was made three more times, one after another. The figures are
+the same from run to run, and the same as before:
+
+| | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| PERF-1 Idle: frames / CPU time in 10 s | 0 / 13.2 ms | 0 / 12.2 ms | 0 / 13.7 ms |
+| PERF-2 Key send, p95 | 0.35 ms | 0.38 ms | 0.37 ms |
+| PERF-3 Flush to present, p99 (median) | 47.67 ms (28.3) | 47.59 ms (28.1) | 47.42 ms (27.9) |
+| PERF-4 Key to the frame showing it, p95 | 35.31 ms | 35.15 ms | 35.17 ms |
+| PERF-6 Scrolling: flush to present, p99 (median) | 48.53 ms (44.2) | 48.50 ms (44.3) | 48.46 ms (44.5) |
+| PERF-6 Keys held / inputs sent / lines scrolled | 1,333 / 1,333 / 1,333 | 1,333 / 1,333 / 1,333 | 1,333 / 1,333 / 1,333 |
+| PERF-7 Window open, p95 of 20 | 121.3 ms | 119.8 ms | 114.7 ms |
+| PERF-8 Memory | 74.5 MB | 72.2 MB | 72.4 MB |
+
+So what the first table says does not come from the machine having been busy: PERF-3
+and PERF-6 are a refresh interval over their limit every time, and PERF-4 sits 0.02 to
+0.18 ms under its own.
 
 ## How it was measured
 
@@ -124,7 +145,8 @@ before the next one, the margin following how long recent frames took to draw) a
 was measured over some twenty runs. It is **off by default**; `NEOMAC_DRAW_LATE=1` in
 the environment turns it on.
 
-When the machine was quiet it did what was hoped for typing, in every such run:
+In the first runs made when the machine had been idle for a minute, it did what was
+hoped for typing:
 
 | | Drawn at once | Drawn late |
 |---|---|---|
@@ -146,13 +168,10 @@ It is not on by default for two reasons.
   machine had been idle for a minute, with whatever else was on the screen, so what
   differed between them is not known; it is the window server's side of the hand-over.
 - **It did nothing for scrolling.** With a frame drawn for every refresh, frames were
-  shown a refresh late whatever the margin, up to 6 ms. A scroll frame took 3 to 4 ms
-  from start to hand-over in the app, against under 1 ms for a typed character; but
-  drawing the same frame without a window takes 0.6 ms
-  (`Tests/NeoMacRenderTests/ScrollPerfTests.swift`), so the rest is not drawing. It is
-  most likely the wait for the layer to give up a drawable while earlier frames are
-  still on their way to the screen, which the run now records separately
-  (`DrawableWait`) but which has not been measured yet. Three further things were
+  shown a refresh late whatever the margin, up to 6 ms. A scroll frame takes about
+  3 ms from start to hand-over in the app (3.7 ms at the 95th percentile), against
+  0.9 ms for a typed character, and a margin has to cover that. Where the 3 ms go is
+  in "Where a scroll frame's time goes" below. Three further things were
   tried for scrolling and measured: a margin based on when the GPU finished the frame
   (typing got worse, scrolling no better); leaving one refresh without a frame after
   a late one, to let frames catch up (they were late again within a few frames); and
@@ -160,20 +179,71 @@ It is not on by default for two reasons.
   measured once, in a run where frames were often late, was at 55 ms for PERF-3 and
   49 ms for PERF-4).
 
+Later, with the machine left alone and nothing else running, three runs were made with
+drawing late switched on, straight after the three runs of drawing at once shown
+further up. It was worse than drawing at once in all three:
+
+| | Drawn at once (3 runs) | Drawn late (3 runs) |
+|---|---|---|
+| PERF-3 typing: flush to screen, p99 | 47.4 to 47.7 ms | 48.4 to 50.5 ms |
+| PERF-4 key to the frame showing it, p95 | 35.2 to 35.3 ms | 37.2 to 37.5 ms |
+| PERF-6 scrolling: flush to screen, p99 | 48.5 ms | 48.6 to 48.8 ms |
+
+In each of them a third to a half of the typed frames that were drawn late missed the
+refresh they were drawn for (50 of about 100 to 150), and drawing late was suspended
+about fifty times in the 25 seconds of typing; while scrolling, nearly every frame
+drawn late missed (36 to 40 of about 45). So a quiet machine is not what made the
+early runs good, and what did is still not known.
+
 So drawing at once stays: its figures are the same from run to run, and its worst case
 is the one in the table above. Drawing late is there to be tried again when the cause
 of the missed refreshes is understood, for which the run records, for every paced
 frame, which refresh it was drawn for and which one it was shown at.
+
+## Where a scroll frame's time goes
+
+An earlier version of this page guessed that a scroll frame's 3 to 4 ms in the app,
+against 0.6 ms for the same frame drawn without a window, were spent waiting for the
+layer to give up a drawable. That was wrong, and so was the 0.6 ms as a figure for the
+app. Measured since:
+
+| Per scroll frame in the app (3 runs, about 1,010 frames each) | Median | p95 |
+|---|---|---|
+| Waiting for a drawable | 0.12 ms | 0.16 ms |
+| Drawing, from start to hand-over (includes the wait) | 2.95 to 3.06 ms | 3.6 to 3.8 ms |
+| Flush read to drawing started | 9.8 to 10.1 ms | 19.8 ms |
+| Drawing started to on screen | 27.9 to 28.1 ms | 37.0 to 37.6 ms |
+
+The wait for a drawable is nothing. The time is the drawing itself, and it is the same
+work as in the windowless benchmark: what differs is that the benchmark drew its
+frames back to back. `Tests/NeoMacRenderTests/ScrollPerfTests.swift` now also draws
+them 1/60 s apart with the thread asleep in between, as the app does:
+
+| The same scroll frame, release build, no window | Median | p95 |
+|---|---|---|
+| Frames back to back | 0.6 to 0.8 ms | 0.7 to 1.0 ms |
+| A frame every 1/60 s, asleep in between | 2.9 ms | 4.2 ms |
+| A frame every 1/60 s, busy in between | 0.6 ms | 0.7 ms |
+
+After a pause the processor runs the same code four to five times slower; keeping the
+thread busy through the pause, which no app should do, brings the speed back. Raising
+or lowering the thread's quality of service changed nothing, and a pause of 1/120 s
+costs as much as one of 1/60 s. Of the 2.9 ms, 2.4 ms is building the rows (59 of them:
+every row that moved is built again), 0.35 ms is making the frame's buffer and encoder,
+and the rest is under 0.2 ms. A typed character's frame, which builds one or two rows,
+takes 0.9 ms in the app.
 
 ## What could still be done, and the decision it needs
 
 - **Find out why late-drawn frames sometimes miss their refresh**, and what a frame
   that takes several milliseconds needs in order not to. If that can be made
   dependable, drawing late brings the p99 of PERF-3 to about 35 ms, as measured.
-- **Find out where a scroll frame's 3 to 4 ms go.** Not into drawing, which takes
-  0.6 ms. The next measurement run separates the wait for a drawable from the rest.
-  If it is that wait, the question becomes how many drawables the layer keeps and
-  when it hands them back, not how fast the app draws.
+- **Build fewer rows in a scroll frame.** A scroll frame builds every row that moved
+  again, which is most of its 3 ms (see "Where a scroll frame's time goes"). Keeping
+  the moved rows and building only the new ones would bring it near the 0.9 ms of a
+  typed character. It would not bring PERF-6 inside its limit, which is set by the
+  two refresh intervals after drawing, but it is processor time saved on every scroll
+  frame, and it matters more at 120 Hz, where 3 ms is over a third of the interval.
 - **Even then PERF-3 as written is not met**: its limit is exactly the two intervals
   the window server takes in the worst case, with no allowance for the app's own time.
   The best figure measured by any means was 34.8 ms against 33.33 ms.
