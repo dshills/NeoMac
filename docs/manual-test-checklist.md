@@ -8,6 +8,8 @@ Format: `- [ ] REQ-ID — what to do — what must be observed`
 
 ## platform and compatibility (SPEC section 4)
 
+- [ ] PLAT-1 — `lipo -archs NeoMac.app/Contents/MacOS/NeoMac` and the same for `Contents/Resources/nvim/bin/nvim` each print `arm64` only; `/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" NeoMac.app/Contents/Info.plist` prints `15.0`; the release build launches and edits a file on macOS 15.0 and on the newest macOS.
+- [ ] PLAT-2 — `project.yml` and `Package.swift` set the Swift 6 language mode with complete strict concurrency and warnings as errors; `make app` and `swift build` finish with no warning (a concurrency warning would stop the build).
 - [ ] PLAT-3 — `rg "import SwiftUI" App` lists only files under `App/NeoMac/Settings/` (and, once it exists, the Acknowledgements window). The app has no storyboard or nib.
 - [ ] PLAT-5 — Run `defaults write com.dshills.neomac NvimPath <path to a Neovim older than 0.12>`, then open a window — an alert states the Neovim version found, the minimum (0.12.0) and the binary's path; no editor window is left open. Afterwards `defaults delete com.dshills.neomac NvimPath`.
 - [ ] PLAT-7 — Launch NeoMac from a shell with `NVIM_APPNAME=nvim-test` set, run `:terminal`, then `env | grep NVIM_APPNAME` — it prints `NVIM_APPNAME=nvim-test`. Launch without the variable — it prints nothing.
@@ -143,4 +145,17 @@ Format: `- [ ] REQ-ID — what to do — what must be observed`
 
 ## performance and resource use (SPEC section 17)
 
+- [ ] PERF-1 — On a release build with one editor window, `:set guicursor=n-v-c:block` (no blinking) and no input for 10 seconds: an Instruments trace shows no `FlushToPresent` interval and no presented frame in that time, and the NeoMac process uses less than 50 ms of CPU time over it (`ps -o cputime` before and after). Recorded in `docs/perf-results.md`.
+- [ ] PERF-2 — From an Instruments trace of at least 1,000 direct keys, including a chord delivered through `performKeyEquivalent`: the `KeySend` interval is at most 1 ms at the 95th percentile. Recorded in `docs/perf-results.md`.
+- [ ] PERF-3 — From a trace of at least 1,000 visible-change flushes: `FlushToPresent` is at most 2 refresh intervals at the 99th percentile (33.3 ms at 60 Hz, 16.7 ms at 120 Hz). Measured on the built-in display and on a 60 Hz external display. Recorded in `docs/perf-results.md`.
+- [ ] PERF-4 — From a trace of 1,000 single characters typed in insert mode: `KeyToPresent` is at most 2 refresh intervals plus 2 ms at the 95th percentile. Recorded in `docs/perf-results.md`.
+- [ ] PERF-6 — In the reference file (`scripts/make-reference-file.sh`), hold `<C-e>` at the fastest key-repeat setting for 20 seconds: PERF-3 still holds in the trace, and the number of `nvim_input` calls equals the number of key-down events (none dropped, none sent twice). Recorded in `docs/perf-results.md`.
+- [ ] PERF-7 — With NeoMac running, `neomac` on the reference file 20 times: from starting the command to the first presented frame showing line `000001` is at most 400 ms at the 95th percentile. Recorded in `docs/perf-results.md`.
+- [ ] PERF-8 — One window in the reference config (`neomac -- --clean`, 200 by 60, default font at 13 pt) on the reference file, `<C-f>` to the last line, wait 5 seconds: `footprint -p <NeoMac pid>` reports at most 200 MB for the NeoMac process (the `nvim` process is not counted). Recorded in `docs/perf-results.md`.
 - [ ] PERF-9 — Profile a release build with the Points of Interest instrument while typing and scrolling — `KeySend`, `DecodeApply`, `FlushToPresent` and `KeyToPresent` intervals appear.
+
+## testing and release readiness (SPEC section 18)
+
+- [ ] TEST-1 — `make release-check` passes with no test skipped: the unit tests need no display and cover MessagePack decoding, RPC framing, the limits, the grid model, key translation, `guifont` parsing and command-line parsing.
+- [ ] TEST-3 — `scripts/requirements-coverage.py --check` passes: `docs/requirements-coverage.md` is up to date and every requirement has an automated test or an item in this checklist.
+- [ ] TEST-4 — Before a release: `make release-check` passes; every item of this checklist is ticked on macOS 15 and on the newest released macOS; `docs/perf-results.md` records PERF-1 to PERF-8 as met, with the hardware model and the display's refresh rate.

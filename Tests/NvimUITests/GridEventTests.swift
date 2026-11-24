@@ -2,6 +2,9 @@ import MsgPack
 import NvimUI
 import Testing
 
+// The events that change the grid model, the cursor and the highlight table
+// (SPEC.md GRID-1, GRID-3, GRID-4).
+
 @Test func gridResizeCreatesABlankGridAndKeepsCellsWhenResizing() throws {
   var screen = Screen()
   try screen.redraw(["grid_resize", [1, 4, 2]])
@@ -21,6 +24,7 @@ import Testing
 }
 
 @Test func gridLineHonoursRepeatCountsAndInheritedHighlights() throws {
+  // SPEC.md GRID-5.
   var screen = try Screen(columns: 10, rows: 2)
   // "a" with highlight 5; "b" inherits 5; "c" three times with 7; "d" inherits 7.
   try screen.redraw(["grid_line", [1, 0, 1, [["a", 5], ["b"], ["c", 7, 3], ["d"]], false]])
@@ -136,6 +140,7 @@ private func allRows(_ screen: Screen) -> [String] {
 }
 
 @Test func anUnknownEventIsSkippedWhole() throws {
+  // SPEC.md PLAT-6.
   var screen = try Screen(columns: 4, rows: 1)
   try screen.redraw(
     ["some_future_event", [1, ["nested": [1, 2, 3]], "text"], [nil]],
@@ -145,6 +150,7 @@ private func allRows(_ screen: Screen) -> [String] {
 }
 
 @Test func extraTrailingParametersAreIgnored() throws {
+  // SPEC.md PLAT-6.
   var screen = Screen()
   try screen.redraw(
     ["grid_resize", [1, 4, 1, "extra", 99]],

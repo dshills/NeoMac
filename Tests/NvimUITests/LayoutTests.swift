@@ -2,8 +2,8 @@ import MsgPack
 import NvimUI
 import Testing
 
-// How grids are stacked on the screen (GRID-8, GRID-9), and how scrolls are recorded for
-// animation (REND-14).
+// The multigrid events (GRID-2): how grids are stacked on the screen (GRID-8, GRID-9), and
+// how scrolls are recorded for animation (REND-14).
 
 /// A 20 x 10 screen with grid 1, flushed.
 private func screen() throws -> Screen {

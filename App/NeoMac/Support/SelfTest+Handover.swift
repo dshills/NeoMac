@@ -20,7 +20,8 @@
     }
 
     /// `:restart`, `:connect`, a window on an external server, the duplicate rule, and
-    /// closing without quitting (SPEC.md PROC-6, PROC-7, PROC-12, PROC-14, PROC-17).
+    /// closing without quitting (SPEC.md PROC-1, PROC-6, PROC-7, PROC-12, PROC-14,
+    /// PROC-17).
     /// - Returns: false when any check failed.
     static func checkHandover(delegate: AppDelegate, report: inout [String]) async -> Bool {
       var passed = true

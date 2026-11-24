@@ -156,6 +156,7 @@ private func temporaryConfig(_ lua: String) throws -> String {
 
 @Test(.timeLimit(.minutes(1)))
 func inputIsAcceptedWhileTheConfigurationIsStillLoading() async throws {
+  // SPEC.md RPC-4 as well: the keys go out while the attach request is unanswered.
   // The configuration stops at a prompt: Neovim cannot finish starting until it is answered.
   let config = try temporaryConfig(#"vim.g.neomac_test_answer = vim.fn.input("ready? ")"#)
   defer { try? FileManager.default.removeItem(atPath: config) }

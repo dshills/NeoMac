@@ -8,7 +8,7 @@ XCODEBUILD = xcodebuild -project NeoMac.xcodeproj -scheme NeoMac \
              -configuration $(CONFIG) -derivedDataPath $(DERIVED) \
              -destination 'platform=macOS,arch=arm64'
 
-.PHONY: licenses license-check fetch-nvim fetch-fixtures verify-nvim test release-check perf app run self-test lint clean
+.PHONY: coverage licenses license-check fetch-nvim fetch-fixtures verify-nvim test release-check perf app run self-test lint clean
 
 ## Download the pinned Neovim release into Vendor/nvim (checksum verified).
 fetch-nvim:
@@ -39,6 +39,11 @@ release-check: fetch-nvim
 	  grep -E " skipped(\.|:|$$)" .build/release-check.log; exit 1; \
 	fi; \
 	echo "release-check: all tests ran and passed"
+	@scripts/requirements-coverage.py --check
+
+## Write docs/requirements-coverage.md: every requirement and what checks it (TEST-3).
+coverage:
+	scripts/requirements-coverage.py
 
 ## Run the performance tests in a release build; their limits apply only there.
 perf: fetch-nvim

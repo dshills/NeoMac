@@ -266,6 +266,7 @@ private func openDescriptorCount() -> Int {
 }
 
 @Test func aConnectMovesTheWindowToAServerItDoesNotOwn() {
+  // SPEC.md PROC-1: one server at a time, and none after a failed handover.
   var tracker = HandoverTracker(endpoint: .spawned)
   _ = tracker.restartAnnounced(address: "/tmp/stale.sock")
   let address = tracker.connectRequested(address: "LocalHost:6666")

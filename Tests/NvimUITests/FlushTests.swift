@@ -168,6 +168,7 @@ import Testing
 }
 
 @Test func everyOptionEventIsKeptInOrderAndOtherOptionsAreIgnored() throws {
+  // SPEC.md GRID-12; the events themselves are among those of GRID-1.
   var screen = try Screen(columns: 4, rows: 1)
   // Each guifont value has its own effect: FONT-3 needs a message for each unavailable one.
   try screen.redraw(

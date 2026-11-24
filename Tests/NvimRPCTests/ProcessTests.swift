@@ -31,6 +31,7 @@ private func readExactly(_ transport: FDTransport, _ wanted: Int) throws -> [UIn
 }
 
 @Test func aSpawnedChildTalksOverItsStandardStreams() async throws {
+  // SPEC.md RPC-1: standard input and output.
   let (transport, child) = try spawn(
     executable: "/bin/cat", arguments: [], environment: plainEnvironment, cwd: nil)
   try transport.write([1, 2, 3, 0xc1, 0xff])
@@ -199,6 +200,7 @@ private func expectRoundTrip(_ transport: FDTransport, peer: Int32) throws {
 }
 
 @Test func connectsToAUnixSocket() throws {
+  // SPEC.md RPC-1: a Unix domain socket.
   let path = temporarySocketPath()
   defer { unlink(path) }
   let listener = try Listener.unix(path: path)
@@ -209,6 +211,7 @@ private func expectRoundTrip(_ transport: FDTransport, peer: Int32) throws {
 }
 
 @Test func connectsToATCPPort() throws {
+  // SPEC.md RPC-1: TCP.
   let (listener, port) = try Listener.tcp()
   let transport = try connectTCP(host: "127.0.0.1", port: port)
   let peer = listener.acceptOne()

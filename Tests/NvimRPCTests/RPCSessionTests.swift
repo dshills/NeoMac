@@ -68,6 +68,7 @@ private struct Harness {
 }
 
 @Test func aRequestForAnUnknownMethodIsAnsweredWithAnError() async throws {
+  // SPEC.md RPC-2.
   let harness = Harness()
   harness.session.start()
   harness.transport.deliver([0, 7, "nope", [1, 2]])
@@ -78,6 +79,7 @@ private struct Harness {
 }
 
 @Test func aRegisteredRequestHandlerSuppliesTheAnswer() async throws {
+  // SPEC.md RPC-2: every request is answered.
   let harness = Harness(onRequest: { method, params in
     switch method {
     case "sum": return .result(.int(Int64(params.compactMap(\.intValue).reduce(0, +))))
@@ -101,6 +103,7 @@ private struct Harness {
 }
 
 @Test func aNotificationIsDeliveredWhileARequestIsPending() async throws {
+  // SPEC.md RPC-3.
   let harness = Harness()
   harness.session.start()
   let result = Task { [session = harness.session] in try await session.request("slow") }
@@ -269,6 +272,7 @@ func aMalformedFrameClosesTheSessionAsInvalidData(frame: MsgPackValue) async {
 }
 
 @Test func anUnawaitedRequestThatSucceedsIsSilent() async throws {
+  // SPEC.md RPC-4: input is sent this way, with no wait for any response.
   let harness = Harness()
   harness.session.start()
   harness.session.send("nvim_input", ["x"])

@@ -4,7 +4,8 @@ import NeoMacRender
 import NvimUI
 import Testing
 
-// Offscreen rendering, checked by reading pixels back. No reference image files: each test
+// SPEC.md REND-1: the one renderer, drawing with Metal what Core Text shaped and
+// rasterized. Offscreen rendering, checked by reading pixels back. No reference image files: each test
 // states what must be true of the pixels, or compares with a second, fresh render.
 
 @Suite(.enabled(if: metalDevice != nil, "no Metal device"))
