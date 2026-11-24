@@ -24,6 +24,10 @@ final class SettingsWindowController {
 
   /// The window's content, for drawing it without showing it (the self-test).
   var contentView: NSView? { window?.contentView }
+
+  /// The window's number, for reading it back as the window server shows it (the
+  /// self-test).
+  var windowNumber: Int? { window?.windowNumber }
 }
 
 /// The settings as SwiftUI sees them. Every change is written straight to user defaults,

@@ -141,17 +141,25 @@
           "represented file for an unnamed buffer: \(controller.window.representedURL?.lastPathComponent ?? "none")"
         )
 
-        // The Settings window, drawn to a file.
+        // The Settings window, saved to a file as it is on screen. Drawing its view into
+        // a bitmap is the fallback, and is not a true picture: it leaves out what the
+        // window server composes, so the selected tab's label, which sits under a glass
+        // capsule, is hidden.
         delegate.showSettings(nil)
         try? await Task.sleep(for: .milliseconds(400))
-        if let content = SettingsWindowController.shared.contentView,
+        let settingsPath = directory + "/settings.png"
+        if let number = SettingsWindowController.shared.windowNumber,
+          let size = writeScreenImage(ofWindow: number, to: settingsPath)
+        {
+          report.append("settings window drawn: true, from the screen, \(size) pixels")
+        } else if let content = SettingsWindowController.shared.contentView,
           let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds)
         {
           content.cacheDisplay(in: content.bounds, to: bitmap)
           let written =
             (try? bitmap.representation(using: .png, properties: [:])?.write(
-              to: URL(fileURLWithPath: directory + "/settings.png"))) != nil
-          report.append("settings window drawn: \(written), size \(content.bounds.size)")
+              to: URL(fileURLWithPath: settingsPath))) != nil
+          report.append("settings window drawn: \(written), from its view")
         }
         closeSettings()
 
@@ -273,6 +281,33 @@
         report.append("windows left at the end: \(delegate.windows.controllers.count)")
         finish(handover && files && delegate.windows.controllers.isEmpty ? 0 : 1)
       }
+    }
+
+    /// Saves a window as the window server shows it. An app may read its own windows
+    /// without the screen-recording permission. The call is looked up by name: the SDK
+    /// no longer declares it, and its replacement asks for that permission.
+    /// - Returns: the image's size in pixels; nil when the call is gone or gives no image.
+    private static func writeScreenImage(ofWindow number: Int, to path: String) -> String? {
+      // CGImageRef CGWindowListCreateImage(CGRect, CGWindowListOption, CGWindowID,
+      // CGWindowImageOption), with the values CGWindow.h gives its options.
+      typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+      let listOptionIncludingWindow: UInt32 = 1 << 3  // kCGWindowListOptionIncludingWindow
+      let imageBoundsIgnoreFraming: UInt32 = 1 << 0  // kCGWindowImageBoundsIgnoreFraming
+      // -2 is RTLD_DEFAULT: every image the process has loaded.
+      guard
+        let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage")
+      else { return nil }
+      let create = unsafeBitCast(symbol, to: CreateImage.self)
+      guard
+        let image = create(
+          .null, listOptionIncludingWindow, UInt32(number), imageBoundsIgnoreFraming)?
+          .takeRetainedValue(),
+        image.width > 0, image.height > 0,
+        let destination = CGImageDestinationCreateWithURL(
+          URL(fileURLWithPath: path) as CFURL, UTType.png.identifier as CFString, 1, nil)
+      else { return nil }
+      CGImageDestinationAddImage(destination, image, nil)
+      return CGImageDestinationFinalize(destination) ? "\(image.width) x \(image.height)" : nil
     }
 
     /// Draws the view's current state into an offscreen texture and saves it as a PNG.
