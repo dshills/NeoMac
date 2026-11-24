@@ -131,6 +131,15 @@ Format: `- [ ] REQ-ID — what to do — what must be observed`
 - [ ] BUND-1 — `ls NeoMac.app/Contents/Resources/nvim` shows `bin`, `lib` and `share`; `:version` in a new window reports the pinned release.
 - [ ] BUND-2 — `make fetch-fixtures verify-nvim` passes: the bundled Neovim has the hardened runtime, LuaJIT compiles code, and a tree-sitter parser compiled on this machine loads.
 - [ ] BUND-3 — `defaults write com.dshills.neomac NvimPath /nonexistent`, then open a window — an alert names `/nonexistent`; no editor window opens and the bundled Neovim is not used. Afterwards `defaults delete com.dshills.neomac NvimPath`.
+- [ ] LIC-1 — `ls NeoMac.app/Contents/Resources/Licenses` lists `neovim.txt` and one file per component of the bundled Neovim; `make license-check` passes. On the release build, `sparkle.txt` is there too.
+- [ ] LIC-2 — NeoMac ▸ Acknowledgements opens a window listing every one of those components; selecting each shows its license text, readable and scrollable; the text can be selected and copied.
+- [ ] LIC-3 — `scripts/release.sh` step 4 passes: every file under the bundle's `nvim/` has the same SHA-256 as in the official release archive fetched by `scripts/fetch-nvim.sh`.
+- [ ] DIST-1 — `codesign -d --entitlements - NeoMac.app` shows no `com.apple.security.app-sandbox`.
+- [ ] DIST-2 — On the app copied out of the released disk image: `codesign --verify --deep --strict NeoMac.app`, `spctl --assess --type execute NeoMac.app` and `xcrun stapler validate NeoMac.app` all succeed; on a second Mac or a fresh user account it opens from Finder with no Gatekeeper warning beyond the first-launch confirmation, and `make verify-nvim`'s checks pass against it (BUND-2: LuaJIT compiles, a locally built parser loads).
+- [ ] DIST-3 — The release artifact is a disk image; mounting it shows `NeoMac.app`. `xcrun stapler validate NeoMac.dmg` succeeds.
+- [ ] DIST-4 — (after Sparkle is added) With automatic checks on and the last check more than 24 hours ago, launching makes one request for the appcast within a minute; with the last check an hour ago, none; NeoMac ▸ Check for Updates… makes one at once whatever the setting.
+- [ ] DIST-5 — With automatic checks off, a network capture (for example Little Snitch or `nettop -p <pid>`) during 10 minutes of editing shows no connection from the NeoMac process.
+- [ ] DIST-6 — (after Sparkle is added) With the network off, launching shows no alert and Check for Updates… shows Sparkle's error. An update archive altered after signing is refused. With three windows of which the second has unsaved changes, choosing to install and then cancelling Neovim's prompt in the second leaves the old version running with the second and third windows open.
 
 ## performance and resource use (SPEC section 17)
 

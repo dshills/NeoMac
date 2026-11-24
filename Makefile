@@ -8,7 +8,7 @@ XCODEBUILD = xcodebuild -project NeoMac.xcodeproj -scheme NeoMac \
              -configuration $(CONFIG) -derivedDataPath $(DERIVED) \
              -destination 'platform=macOS,arch=arm64'
 
-.PHONY: fetch-nvim fetch-fixtures verify-nvim test release-check perf app run self-test lint clean
+.PHONY: licenses license-check fetch-nvim fetch-fixtures verify-nvim test release-check perf app run self-test lint clean
 
 ## Download the pinned Neovim release into Vendor/nvim (checksum verified).
 fetch-nvim:
@@ -61,6 +61,14 @@ self-test: app
 	rm -rf $(SELF_TEST_DIR) && mkdir -p $(SELF_TEST_DIR)
 	NEOMAC_SELF_TEST="$(abspath $(SELF_TEST_DIR))" $(APP)/Contents/MacOS/NeoMac
 	cat $(SELF_TEST_DIR)/report.txt
+
+## Collect the bundled license texts again, after changing the Neovim version.
+licenses:
+	scripts/collect-licenses.sh
+
+## Check that a license text is bundled for every component of the pinned Neovim.
+license-check:
+	scripts/license-inventory.sh
 
 ## Check formatting and lint rules.
 lint:

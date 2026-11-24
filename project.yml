@@ -34,6 +34,11 @@ targets:
         excludes:
           - "Resources/*.entitlements"
           - "Resources/Info.plist"
+          - "Resources/Licenses"
+      # SPEC.md LIC-1: the license texts, kept together as Contents/Resources/Licenses.
+      - path: App/NeoMac/Resources/Licenses
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: NeoMacKit
         product: MsgPack

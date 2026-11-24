@@ -118,8 +118,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
       return frontController?.acceptsCommands == true
     case .closeWindow, .bigger, .smaller, .actualSize:
       return frontController != nil
-    case .acknowledgements, .checkForUpdates:
-      return false  // arrive in a later phase
+    case .checkForUpdates:
+      return false  // arrives with Sparkle, which needs the appcast address
     default:
       return true
     }
@@ -179,7 +179,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     NSApp.activate()
   }
 
-  @objc func showAcknowledgements(_ sender: Any?) {}
+  /// NeoMac ▸ Acknowledgements (SPEC.md LIC-2).
+  @objc func showAcknowledgements(_ sender: Any?) {
+    AcknowledgementsWindowController.shared.show()
+  }
   @objc func checkForUpdates(_ sender: Any?) {}
 
   /// File ▸ Open…: the standard panel, for any number of files and folders; what is

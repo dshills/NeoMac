@@ -200,6 +200,33 @@
         passed = false
       }
 
+      // NeoMac ▸ Acknowledgements shows every license text in the bundle.
+      let acknowledgements = AcknowledgementsWindowController.shared
+      acknowledgements.show()
+      let licenses = acknowledgements.licenses
+      let bundled =
+        (try? FileManager.default.contentsOfDirectory(
+          atPath: (Bundle.main.resourcePath ?? "") + "/Licenses")) ?? []
+      report.append("licenses: \(licenses.map(\.name))")
+      check(
+        "licenses: every bundled text is listed",
+        !licenses.isEmpty
+          && licenses.count == bundled.filter { $0 != BundledLicense.manifestName }.count)
+      check("licenses: Neovim's comes first", licenses.first?.name == "neovim")
+      check(
+        "licenses: Neovim's text is shown",
+        acknowledgements.shownText.contains("Apache License"))
+      if let luajit = licenses.firstIndex(where: { $0.name == "luajit" }) {
+        acknowledgements.select(row: luajit)
+        check(
+          "licenses: choosing a component shows its text",
+          acknowledgements.shownText.contains("LuaJIT"))
+      } else {
+        check("licenses: LuaJIT's is among them", false)
+      }
+      check("licenses: none is empty", licenses.allSatisfy { $0.text.count > 200 })
+      for window in NSApp.windows where window.title == "Acknowledgements" { window.close() }
+
       // The socket is the user's alone.
       var information = stat()
       check(
