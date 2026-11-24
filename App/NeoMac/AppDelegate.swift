@@ -77,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
       return mode == "visual" || mode == "visual_select"
     case .save, .close, .closeWindow, .paste, .bigger, .smaller, .actualSize:
       return frontController != nil
-    case .acknowledgements, .checkForUpdates, .open, .connectToServer:
+    case .acknowledgements, .checkForUpdates, .open:
       return false  // arrive in later phases
     default:
       return true
@@ -141,7 +141,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
   @objc func showAcknowledgements(_ sender: Any?) {}
   @objc func checkForUpdates(_ sender: Any?) {}
   @objc func openDocument(_ sender: Any?) {}
-  @objc func connectToServer(_ sender: Any?) {}
+
+  /// File ▸ Connect to Server… (SPEC.md PROC-14).
+  @objc func connectToServer(_ sender: Any?) {
+    guard let address = ConnectPanel.ask() else { return }
+    Task { await windows.openExternal(address: address) }
+  }
 }
 
 /// What is known about the Neovim inside the app bundle.

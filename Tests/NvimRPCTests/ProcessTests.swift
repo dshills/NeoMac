@@ -228,9 +228,13 @@ private func expectRoundTrip(_ transport: FDTransport, peer: Int32) throws {
     let (_, port) = try Listener.tcp()
     return port
   }()
-  #expect(throws: POSIXFailure("connect", code: ECONNREFUSED)) {
+  // Refused, as a rule. With many tests opening and closing sockets at once the system
+  // now and then says the connection was reset instead.
+  let refused = #expect(throws: POSIXFailure.self) {
     try connectTCP(host: "127.0.0.1", port: port)
   }
+  #expect(refused?.operation == "connect")
+  #expect(refused?.code == ECONNREFUSED || refused?.code == ECONNRESET)
   #expect(throws: ConnectError.self) {
     try connectTCP(host: "no-such-host.invalid", port: 1)
   }

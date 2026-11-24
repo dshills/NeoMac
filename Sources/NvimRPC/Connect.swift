@@ -1,4 +1,5 @@
 import Darwin
+import Foundation
 
 /// Where a Neovim server listens.
 public enum ServerAddress: Equatable, Sendable {
@@ -13,12 +14,25 @@ public enum ConnectError: Error, Equatable, Sendable, CustomStringConvertible {
   case resolution(host: String, message: String)
   /// No connection was established before the deadline.
   case timedOut
+  /// The caller gave up before a connection was established.
+  case cancelled
 
   public var description: String {
     switch self {
     case .pathTooLong(let path): return "Socket path is too long: \(path)"
     case .resolution(let host, let message): return "Cannot resolve \(host): \(message)"
     case .timedOut: return "The connection timed out"
+    case .cancelled: return "The connection was cancelled"
+    }
+  }
+
+  /// What to tell the user about a failed connection: the system's own text for a system
+  /// error (SPEC.md PROC-14), such as "Connection refused".
+  public static func text(for error: any Error) -> String {
+    switch error {
+    case let failure as POSIXFailure: return failure.message
+    case let error as ConnectError: return error.description
+    default: return "\(error)"
     }
   }
 }
@@ -223,4 +237,113 @@ private func connectSocket(
     descriptor, IPPROTO_TCP, TCP_NODELAY, &enabled, socklen_t(MemoryLayout<Int32>.size))
   connected = true
   return descriptor
+}
+
+/// Connects to a server address. Blocks until connected, failed, or `timeout` has passed.
+public func connectBlocking(to address: ServerAddress, timeout: Duration) throws -> FDTransport {
+  switch address {
+  case .unix(let path): return try connectUnix(path: path)
+  case .tcp(let host, let port): return try connectTCP(host: host, port: port, timeout: timeout)
+  }
+}
+
+/// Connects to a server address with a deadline, without blocking the caller.
+///
+/// The attempt runs on its own thread. If the deadline passes or the calling task is
+/// cancelled first, this throws `ConnectError.timedOut` or `.cancelled` at once; whatever
+/// the attempt produces afterwards is discarded and closed, so a connection that completes
+/// late can never be attached to (plan, Phase 9 connection contract).
+///
+/// - Parameters:
+///   - retryInterval: when given, a failed attempt is repeated at this interval until the
+///     deadline. A handover uses it, because the new server's socket may not exist yet.
+public func connect(
+  to address: ServerAddress, timeout: Duration, retryInterval: Duration? = nil
+) async throws -> FDTransport {
+  try await raceConnect(timeout: timeout, retryInterval: retryInterval) { remaining in
+    try connectBlocking(to: address, timeout: remaining)
+  }
+}
+
+/// Runs `attempt` on a thread and waits for it for at most `timeout`. Separate from
+/// `connect` so tests can supply an attempt that is slow, fails, or succeeds late.
+func raceConnect(
+  timeout: Duration, retryInterval: Duration? = nil,
+  attempt: @escaping @Sendable (_ remaining: Duration) throws -> FDTransport
+) async throws -> FDTransport {
+  let race = ConnectRace()
+  let deadline = ContinuousClock.now + timeout
+
+  let thread = Thread {
+    while true {
+      let remaining = deadline - ContinuousClock.now
+      guard remaining > .zero, !race.isSettled else { return }
+      do {
+        let transport = try attempt(remaining)
+        // If the caller has already gone, nobody will use this connection.
+        if !race.settle(.success(transport)) { transport.close() }
+        return
+      } catch {
+        guard let retryInterval, deadline - ContinuousClock.now > retryInterval else {
+          _ = race.settle(.failure(error))
+          return
+        }
+        Thread.sleep(
+          forTimeInterval: Double(retryInterval.components.attoseconds) / 1e18
+            + Double(retryInterval.components.seconds))
+      }
+    }
+  }
+  thread.name = "NeoMac connect"
+  thread.start()
+
+  let timer = Task {
+    do {
+      try await Task.sleep(until: deadline, clock: .continuous)
+    } catch {
+      return  // cancelled: the race was settled some other way
+    }
+    _ = race.settle(.failure(ConnectError.timedOut))
+  }
+  defer { timer.cancel() }
+  return try await withTaskCancellationHandler {
+    try await race.result()
+  } onCancel: {
+    _ = race.settle(.failure(ConnectError.cancelled))
+  }
+}
+
+/// The first outcome of a connection attempt wins; later ones are told they lost.
+private final class ConnectRace: @unchecked Sendable {
+  private let lock = NSLock()
+  private var outcome: Result<FDTransport, any Error>?
+  private var waiter: CheckedContinuation<FDTransport, any Error>?
+
+  var isSettled: Bool {
+    lock.withLock { outcome != nil }
+  }
+
+  /// Records an outcome and hands it to whoever is waiting. Returns false, changing
+  /// nothing, when an outcome was recorded already.
+  func settle(_ result: Result<FDTransport, any Error>) -> Bool {
+    let (won, waiter): (Bool, CheckedContinuation<FDTransport, any Error>?) = lock.withLock {
+      guard outcome == nil else { return (false, nil) }
+      outcome = result
+      defer { self.waiter = nil }
+      return (true, self.waiter)
+    }
+    waiter?.resume(with: result)
+    return won
+  }
+
+  func result() async throws -> FDTransport {
+    try await withCheckedThrowingContinuation { continuation in
+      let settled: Result<FDTransport, any Error>? = lock.withLock {
+        if let outcome { return outcome }
+        waiter = continuation
+        return nil
+      }
+      if let settled { continuation.resume(with: settled) }
+    }
+  }
 }

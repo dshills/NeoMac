@@ -25,6 +25,9 @@ public struct UIState: RedrawSink {
   /// Grids resized or cleared, or whose margins changed, since the last flush: a scroll
   /// reported for one of them in the same flush cannot be animated.
   private var scrollBroken: Set<Int> = []
+  /// Margins said for a grid that exists but has not been placed yet. They are applied
+  /// when it is placed; margins alone do not put a grid on the screen.
+  private var earlyMargins: [Int: WindowLayout.Margins] = [:]
 
   public private(set) var cursor: CursorPosition?
   public private(set) var highlights = HighlightTable()
@@ -220,6 +223,7 @@ public struct UIState: RedrawSink {
     grids.removeLast()
     if index < grids.count { gridIndex[grids[index].id] = index }
     layouts[id] = nil
+    earlyMargins[id] = nil
     scrollback[id] = nil
     scrollBroken.remove(id)
     pendingScroll[id] = nil
@@ -441,6 +445,14 @@ public struct UIState: RedrawSink {
 
   // MARK: - Layout (multigrid)
 
+  /// The margins a grid being placed has: those it already had, or those that arrived
+  /// before it was placed.
+  private mutating func margins(for grid: Int) -> WindowLayout.Margins {
+    if let known = layouts[grid]?.margins { return known }
+    guard gridIndex[grid] != nil else { return WindowLayout.Margins() }
+    return earlyMargins.removeValue(forKey: grid) ?? WindowLayout.Margins()
+  }
+
   private mutating func setLayout(_ layout: WindowLayout, grid id: Int, event: String) {
     guard gridIndex[id] != nil else {
       log("Ignored \(event) for unknown grid \(id)")
@@ -456,7 +468,7 @@ public struct UIState: RedrawSink {
     var layout = WindowLayout(kind: .window, row: row, col: col)
     layout.width = width
     layout.height = height
-    layout.margins = layouts[grid]?.margins ?? WindowLayout.Margins()
+    layout.margins = margins(for: grid)
     setLayout(layout, grid: grid, event: "win_pos")
   }
 
@@ -467,7 +479,7 @@ public struct UIState: RedrawSink {
     layout.zindex = zindex
     layout.compindex = compindex
     layout.acceptsMouse = mouseEnabled
-    layout.margins = layouts[grid]?.margins ?? WindowLayout.Margins()
+    layout.margins = margins(for: grid)
     setLayout(layout, grid: grid, event: "win_float_pos")
   }
 
@@ -488,13 +500,17 @@ public struct UIState: RedrawSink {
   public mutating func winViewportMargins(
     grid id: Int, top: Int, bottom: Int, left: Int, right: Int
   ) {
+    let margins = WindowLayout.Margins(
+      top: max(0, top), bottom: max(0, bottom), left: max(0, left), right: max(0, right))
     guard gridIndex[id] != nil else {
       log("Ignored win_viewport_margins for unknown grid \(id)")
       return
     }
-    let margins = WindowLayout.Margins(
-      top: max(0, top), bottom: max(0, bottom), left: max(0, left), right: max(0, right))
-    var layout = layouts[id] ?? WindowLayout(kind: .window, row: 0, col: 0)
+    guard var layout = layouts[id] else {
+      // Not placed yet: kept until it is.
+      earlyMargins[id] = margins
+      return
+    }
     guard layout.margins != margins else { return }
     layout.margins = margins
     layouts[id] = layout

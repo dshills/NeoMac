@@ -274,6 +274,52 @@ func aSupportedApiLevelIsAccepted(level: Int) async throws {
   await #expect(throws: AttachError.self) { try await attaching.value }
 }
 
+/// A handover gives the window a new session with a new generation and its own screen
+/// model. What the new server sends while the attach is still in progress, and the news
+/// that its channel closed, belong to the new session alone (plan decision A3e).
+@Test func whatAReplacementServerSendsDuringItsAttachBelongsToTheNewSessionOnly() async throws {
+  // The old session, with something on its screen.
+  let old = Harness()
+  old.redraw(
+    ["grid_resize", [1, 4, 1]], ["grid_line", [1, 0, 0, [["o", 0]], false]], ["flush", []])
+  let oldSession = old.session
+  #expect(await eventually { oldSession.takeSnapshot() != nil })
+  _ = oldSession.events.drain()
+
+  // The new one, on its own transport, attaching to a server that never answers.
+  let transport = InMemoryTransport()
+  let replacement = UISession(
+    transport: transport, generation: 8, log: { _ in }, onUpdate: {})
+  replacement.start()
+  let attaching = Task {
+    try await replacement.attach(
+      UISession.AttachOptions(columns: 80, rows: 24, appVersion: "1.2.3"))
+  }
+  #expect(await eventually { transport.requestID(for: "nvim_get_api_info") != nil })
+  transport.deliver([
+    2, "redraw",
+    [
+      ["grid_resize", [1, 4, 1]], ["grid_line", [1, 0, 0, [["n", 0]], false]],
+      ["set_title", ["new"]], ["flush", []],
+    ],
+  ])
+  transport.deliverEndOfStream()
+  await #expect(throws: AttachError.self) { try await attaching.value }
+
+  // The redraw went into the new session's model, under the new generation...
+  let frame = try #require(replacement.takeSnapshot())
+  #expect(frame.generation == 8)
+  #expect(frame.grid(1)?.cell(row: 0, col: 0).text == "n")
+  // ...as did the title and the close.
+  let drained = replacement.events.drain()
+  #expect(drained.map(\.event) == [.titleChanged("new"), .channelClosed(.eof)])
+  #expect(drained.allSatisfy { $0.generation == 8 })
+  // The old session saw none of it.
+  #expect(oldSession.takeSnapshot() == nil)
+  #expect(oldSession.events.drain().isEmpty)
+  oldSession.close()
+}
+
 // MARK: - Frames and events
 
 @Test func threeFlushesConsumedLateYieldTheLastFrameAndEveryEventInOrder() async throws {

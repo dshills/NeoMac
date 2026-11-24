@@ -329,3 +329,27 @@ private func names(_ rows: [[Cell]]) -> [String] {
   buffer.scroll(by: 0, previousRegion: [row], gridHeight: 4)
   #expect(buffer.position == 0)
 }
+
+@Test func marginsForAGridThatIsNotPlacedYetAreAppliedWhenItIs() throws {
+  var screen = try screen()
+  try screen.redraw(
+    ["grid_resize", [4, 8, 3]], ["win_viewport_margins", [4, nil, 1, 0, 0, 0]], ["flush", []])
+  // Margins alone do not put the grid on the screen.
+  #expect(screen.state.layouts[4] == nil)
+  try screen.redraw(["win_pos", [4, nil, 0, 0, 8, 3]], ["flush", []])
+  #expect(
+    screen.state.layouts[4]?.margins
+      == WindowLayout.Margins(top: 1, bottom: 0, left: 0, right: 0))
+
+  // A grid that is closed takes its margins with it.
+  try screen.redraw(
+    ["grid_resize", [5, 8, 3]], ["win_viewport_margins", [5, nil, 2, 0, 0, 0]],
+    ["grid_destroy", [5]], ["flush", []])
+  try screen.redraw(
+    ["grid_resize", [5, 8, 3]], ["win_pos", [5, nil, 0, 0, 8, 3]], ["flush", []])
+  #expect(screen.state.layouts[5]?.margins == WindowLayout.Margins())
+
+  // For a grid that does not exist they are ignored and logged (SPEC.md RPC-9).
+  try screen.redraw(["win_viewport_margins", [9, nil, 1, 0, 0, 0]], ["flush", []])
+  #expect(screen.output.logs == ["Ignored win_viewport_margins for unknown grid 9"])
+}

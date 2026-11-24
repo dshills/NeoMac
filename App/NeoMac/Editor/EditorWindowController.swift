@@ -33,14 +33,26 @@ private final class UpdateSignal: Sendable {
 @MainActor
 final class EditorWindowController: NSObject, NSWindowDelegate {
   enum State {
-    /// Spawned and attaching. Input is already accepted (SPEC.md PROC-5).
+    /// Connected and attaching. Input is already accepted (SPEC.md PROC-5).
     case starting
     case attached
-    /// `confirm qall` has been sent and neither answered nor followed by the channel closing.
+    /// Asked to close: `confirm qall` has been sent and neither answered nor followed by
+    /// the channel closing, or the UI is being detached from a server that is not owned.
     case closing
+    /// Between servers after `:restart` or `:connect`: connecting to the new one. The
+    /// window is attached to no server (SPEC.md PROC-1, PROC-6, PROC-7).
+    case handingOver
     /// Showing the failure sheet.
     case failed
     case closed
+  }
+
+  /// What a new window starts on.
+  enum Origin {
+    /// A server NeoMac started for this window.
+    case spawned(ServerLauncher.Server)
+    /// A server that was already running, reached at an address (SPEC.md PROC-14).
+    case external(transport: FDTransport, address: ServerAddress)
   }
 
   private(set) var state = State.starting
@@ -52,9 +64,31 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
   /// Called when a close that was requested did not happen: the user cancelled the prompt.
   var onCloseCancelled: (() -> Void)?
 
-  private let server: ServerLauncher.Server
-  private let generation = 1
+  /// Asks whether another editor window is attached to an address (SPEC.md PROC-17).
+  var isAddressInUse: ((ServerAddress, EditorWindowController) -> Bool)?
+
+  /// NeoMac's child process, while the window is on the server it spawned. After a
+  /// handover the process is left alone and this is nil; `ChildReaper` still reaps it.
+  private var child: ChildProcess?
+  private let command: ServerCommand?
+  /// Which server the window is on, and whether a restart has been announced.
+  private var tracker: HandoverTracker
+  /// How the window's attachment to its last server ended, for `neomac --wait`
+  /// (SPEC.md CLI-5).
+  private(set) var attachmentEnd = AttachmentEnd.other
+  /// False when the server was already running before the window came to it: one opened
+  /// by address, or reached through `:connect`. True for a server started for the window,
+  /// by NeoMac or by Neovim on `:restart`, which has shown nothing to any UI yet.
+  private var serverIsFresh: Bool
+  /// The connection the first session uses, until `start` takes it.
+  private var initialTransport: FDTransport?
+  /// The session generation: one more for each server the window attaches to, so that
+  /// nothing from an earlier server is taken for the current one's (plan decision A3e).
+  private var generation = 0
+  private var appVersion = ""
   private var session: UISession?
+  /// The connection attempt of a handover in progress.
+  private var connecting: Task<Void, Never>?
   private static let log = Logger(subsystem: "com.dshills.neomac", category: "window")
   private let signal = UpdateSignal()
   private let cursor = CursorController()
@@ -73,8 +107,21 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
   /// The font this window draws with: the Settings font unless `guifont` overrides it.
   private var fonts: FontSelection
 
-  init(server: ServerLauncher.Server, settings: Settings, device: MTLDevice) throws {
-    self.server = server
+  init(origin: Origin, settings: Settings, device: MTLDevice) throws {
+    switch origin {
+    case .spawned(let server):
+      child = server.child
+      command = server.command
+      initialTransport = server.transport
+      tracker = HandoverTracker(endpoint: .spawned)
+      serverIsFresh = true
+    case .external(let transport, let address):
+      child = nil
+      command = nil
+      initialTransport = transport
+      tracker = HandoverTracker(endpoint: .external(address.normalized()))
+      serverIsFresh = false
+    }
     self.settings = settings
     isMultigrid = settings.multigrid
     fonts = FontSelection(settingsFamily: settings.fontFamily, settingsSize: settings.fontSize)
@@ -203,9 +250,28 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 
   /// Attaches to the server. The window appears just before `nvim_ui_attach` is sent.
   func start(appVersion: String) {
+    self.appVersion = appVersion
+    guard let transport = initialTransport else { return }
+    initialTransport = nil
+    beginSession(on: transport)
+  }
+
+  /// Starts a session on a connected server and attaches to it: the server the window
+  /// opened on, or the one that replaces it in a handover.
+  ///
+  /// The order matters for a replacement: the new generation and the new session, with
+  /// its own screen model, exist before anything is read from the new connection, so
+  /// nothing the new server sends can be applied to the old model or taken for the old
+  /// server's.
+  private func beginSession(on transport: FDTransport) {
+    generation += 1
+    let generation = generation
+    state = .starting
+    closeDuringStart = nil
+    lastCursor = nil
     let signal = signal
     let session = UISession(
-      transport: server.transport, generation: generation,
+      transport: transport, generation: generation,
       onUpdate: { [weak self] in
         guard signal.raise() else { return }
         DispatchQueue.main.async {
@@ -219,14 +285,25 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     sentGridSize = size
     var options = UISession.AttachOptions(
       columns: size.columns, rows: size.rows, multigrid: isMultigrid, appVersion: appVersion)
-    if settings.syncBackground {
-      // Before the user's configuration loads, so a configuration that sets
-      // `background` itself has the last word (SPEC.md APPR-2 a).
+    // A spawned server has not loaded the user's configuration yet. Setting `background`
+    // now lets a configuration that sets it itself have the last word (SPEC.md APPR-2 a,
+    // PROC-3 c). That step is for a spawned server only: the server Neovim starts on
+    // `:restart`, and one that was already running, are left as they are until the
+    // appearance next changes (plan decision D11).
+    if settings.syncBackground && child != nil {
       let dark = AppearanceController.isDark
       let timeout = options.callTimeout
       options.preAttach = { rpc in
         _ = try await rpc.request(
           "nvim_set_option_value", ServerScripts.setBackground(dark: dark), timeout: timeout)
+      }
+    } else if isMultigrid && !serverIsFresh {
+      // A server an earlier multigrid UI was on would send its windows empty and
+      // unplaced. If this cannot be done, the attach goes ahead all the same.
+      let timeout = options.callTimeout
+      options.preAttach = { rpc in
+        _ = try? await rpc.request(
+          "nvim_exec_lua", ServerScripts.prepareForMultigridAttach(), timeout: timeout)
       }
     }
     options.willSendAttach = { [weak self] in
@@ -244,14 +321,16 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     Task { [weak self] in
       do {
         let info = try await session.attach(options)
-        self?.didAttach(info)
+        self?.didAttach(info, generation: generation)
       } catch {
-        self?.attachFailed(error)
+        self?.attachFailed(error, generation: generation)
       }
     }
   }
 
   private func showWindow() {
+    // After a handover the window is already up, and is left where it is.
+    guard !window.isVisible else { return }
     window.makeKeyAndOrderFront(nil)
     window.makeFirstResponder(view)
     NSApp.activate()
@@ -259,9 +338,16 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     gridSizeChanged(columns: view.fittingGridSize.columns, rows: view.fittingGridSize.rows)
   }
 
-  private func didAttach(_ info: APIInfo) {
-    guard state == .starting else { return }
+  private func didAttach(_ info: APIInfo, generation: Int) {
+    guard generation == self.generation, state == .starting else { return }
     state = .attached
+    // The size the attach asked for may be out of date by now.
+    gridSizeChanged(columns: view.fittingGridSize.columns, rows: view.fittingGridSize.rows)
+    if isMultigrid && !serverIsFresh {
+      // The other half of preparing a server that was already running: its floating
+      // windows are placed only when asked for again.
+      session?.rpc.send("nvim_exec_lua", ServerScripts.resendFloatPositions())
+    }
     // The autocommands that report the current buffer, for the proxy icon (WIN-6). The
     // first report comes at once, for whatever buffer is current now.
     session?.rpc.send(
@@ -273,11 +359,15 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
   }
 
   /// Any failure before the UI is attached ends here (SPEC.md PROC-16, PLAT-5).
-  private func attachFailed(_ error: any Error) {
-    guard state == .starting else { return }
+  private func attachFailed(_ error: any Error, generation: Int) {
+    guard generation == self.generation, state == .starting else { return }
     state = .failed
+    attachmentEnd = .failure
     session?.close()
     terminateServer()
+    // Where the server was, for the messages below, before the window lets go of it.
+    let place = command?.executable ?? tracker.endpoint.address?.text ?? "the server"
+    tracker.detached()
 
     switch error {
     case AttachError.unsupportedVersion(let version):
@@ -287,7 +377,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       alert.alertStyle = .critical
       alert.messageText = "This Neovim is too old for NeoMac"
       alert.informativeText =
-        "Neovim \(version) was found at \(server.command.executable). "
+        "Neovim \(version) was found at \(place). "
         + "NeoMac needs Neovim \(NvimVersion.minimumVersionText) or later."
       alert.runModal()
     case AttachError.callFailed(let name, let reason):
@@ -301,14 +391,16 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
   /// it last wrote to standard error are the most useful things to show, so this waits a
   /// moment for them.
   private func presentStartFailure(_ description: String, _ reason: String) {
-    let child = server.child
+    let child = child
     Task { [weak self] in
-      for _ in 0..<20 where child.exitStatus == nil {
-        try? await Task.sleep(for: .milliseconds(25))
+      if let child {
+        for _ in 0..<20 where child.exitStatus == nil {
+          try? await Task.sleep(for: .milliseconds(25))
+        }
       }
       guard let self, self.state == .failed else { return }
       var detail = reason
-      switch child.exitStatus {
+      switch child?.exitStatus {
       case .exited(let code): detail += "\nNeovim exited with status \(code)."
       case .signaled(let signal): detail += "\nNeovim was terminated by signal \(signal)."
       case nil: break
@@ -317,16 +409,15 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       self.window.makeKeyAndOrderFront(nil)
       FailureSheet.present(
         on: self.window, description: description, detail: detail,
-        standardError: child.stderrTail
+        standardError: child?.stderrTail ?? []
       ) { [weak self] in self?.finishClosing() }
     }
   }
 
   /// Ends a spawned server that is no longer wanted: SIGTERM, then SIGKILL if it is still
-  /// there two seconds later.
+  /// there two seconds later. A server that is not NeoMac's child is never signalled.
   private func terminateServer() {
-    let child = server.child
-    guard child.exitStatus == nil else { return }
+    guard let child, child.exitStatus == nil else { return }
     child.terminate()
     Task {
       try? await Task.sleep(for: .seconds(2))
@@ -381,8 +472,85 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       apply(fonts.setLinespace(Double(value)))
     case .bufferInfo(let info):
       showBuffer(info)
-    case .restart, .connect:
-      break  // handled from a later phase on
+    case .restart(let address):
+      restartAnnounced(address)
+    case .connect(let address):
+      connectRequested(address)
+    }
+  }
+
+  // MARK: - Handover
+
+  /// `:restart`: Neovim has started a new server and says where it listens. The window
+  /// moves to it only when the current channel closes (SPEC.md PROC-6), and only if it
+  /// does: Neovim sends this event before it tries to quit, and quitting can be refused
+  /// or cancelled. Until then nothing changes for the user.
+  private func restartAnnounced(_ address: String) {
+    guard let session else { return }
+    let serial = tracker.restartAnnounced(address: address)
+    let rpc = session.rpc
+    Task { [weak self] in
+      if await rpc.exitWasCancelled() {
+        self?.tracker.exitCancelled(serial: serial)
+      }
+    }
+  }
+
+  /// `:connect`: Neovim has detached this UI and names the server to attach to instead.
+  /// The old connection is closed first, and its server is left running (SPEC.md PROC-7).
+  private func connectRequested(_ address: String) {
+    guard state == .starting || state == .attached || state == .closing else { return }
+    handOver(to: tracker.connectRequested(address: address), fresh: false)
+  }
+
+  /// Leaves the current server and connects to `address`, in the same window.
+  /// - Parameter fresh: whether the server there was started just now, for this window.
+  private func handOver(to address: ServerAddress, fresh: Bool) {
+    // A close that was waiting on the old server's answer is not going to happen: the
+    // window stays, on the new server. Whoever asked (the app quitting) is told.
+    let closeWasPending = state == .closing
+    defer { if closeWasPending { onCloseCancelled?() } }
+    serverIsFresh = fresh
+    session?.events.shutDown()
+    session?.close()
+    session = nil
+    // Whatever the old session has still queued is not for the window any more.
+    generation += 1
+    // The old server's process is not NeoMac's business any more: it is not signalled,
+    // and how it ends changes nothing here.
+    child = nil
+    attachmentEnd = .other
+    state = .handingOver
+    closeDuringStart = nil
+    // The title and the file shown in the title bar were the old server's.
+    window.title = "NeoMac"
+    window.representedURL = nil
+    window.isDocumentEdited = false
+
+    if isAddressInUse?(address, self) == true {
+      fail(
+        description: "This Neovim server is already open in another NeoMac window",
+        detail: address.text)
+      return
+    }
+    // One deadline for every attempt: the new server's socket may not exist yet.
+    connecting = Task { [weak self] in
+      do {
+        let transport = try await NvimRPC.connect(
+          to: address, timeout: .seconds(5), retryInterval: .milliseconds(50))
+        guard let self, self.state == .handingOver else {
+          transport.close()
+          return
+        }
+        self.connecting = nil
+        self.beginSession(on: transport)
+      } catch {
+        guard let self, self.state == .handingOver else { return }
+        self.connecting = nil
+        self.fail(
+          description: "NeoMac could not connect to Neovim at \(address.text)",
+          detail: ConnectError.text(for: error))
+      }
     }
   }
 
@@ -471,8 +639,10 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     return false
   }
 
-  /// Asks the server to quit, as closing the window, File ▸ Close Window and quitting the
-  /// app all do (SPEC.md PROC-11).
+  /// Closes the window the way its server calls for, as the close button, File ▸ Close
+  /// Window and quitting the app all do: an owned server is asked to quit, and the window
+  /// goes when its channel does (SPEC.md PROC-11); any other server is detached from and
+  /// left running (PROC-12).
   func requestClose() {
     switch state {
     case .attached:
@@ -481,24 +651,43 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         return
       }
       state = .closing
-      Task { [weak self] in
-        do {
-          _ = try await session.rpc.request(
-            "nvim_exec_lua", ServerScripts.runCommand("confirm qall"))
-          // An answer means Neovim is still running: the user cancelled its prompt, or
-          // Neovim refused and has said why on its own screen.
-          self?.closeWasCancelled()
-        } catch is RPCError {
-          self?.closeWasCancelled()
-        } catch {
-          // The channel closed: `channelClosed` deals with it.
+      switch tracker.endpoint.closeAction {
+      case .quitServer:
+        Task { [weak self] in
+          do {
+            _ = try await session.rpc.request(
+              "nvim_exec_lua", ServerScripts.runCommand("confirm qall"))
+            // An answer means Neovim is still running: the user cancelled its prompt, or
+            // Neovim refused and has said why on its own screen.
+            self?.closeWasCancelled()
+          } catch is RPCError {
+            self?.closeWasCancelled()
+          } catch {
+            // The channel closed: `channelClosed` deals with it.
+          }
+        }
+      case .detach:
+        Task { [weak self] in
+          // Neovim would notice the connection going anyway; detaching first is the
+          // orderly way. A server too busy to answer within a second is not waited for.
+          _ = try? await session.rpc.request("nvim_ui_detach", [], timeout: .seconds(1))
+          guard let self, self.state == .closing, self.session === session else { return }
+          self.finishClosing()
         }
       }
     case .starting:
       // Nothing can be unsaved yet. Stop waiting for the server.
       state = .failed
+      if child == nil && tracker.endpoint.owned {
+        // The replacement Neovim started on `:restart` is waiting for a UI and is
+        // NeoMac's to quit: left alone, it would wait for ever.
+        session?.rpc.send("nvim_command", ["qall!"])
+      }
       session?.close()
       terminateServer()
+      finishClosing()
+    case .handingOver:
+      // Attached to no server: the window closes at once (SPEC.md PROC-13).
       finishClosing()
     case .failed:
       // The failure sheet is up. Dismissing it is its Close button: the window closes.
@@ -519,8 +708,11 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
   }
 
   private func channelClosed(_ reason: CloseReason) {
-    guard state != .closed, state != .failed else { return }
-    if state == .starting {
+    guard state != .closed, state != .failed, state != .handingOver else { return }
+    // A server that restarts while the attach is still in progress is followed like any
+    // other; the attach's own failure is then for a session that is no longer current.
+    let restarting = reason == .eof && tracker.announcedRestart != nil
+    if state == .starting && !restarting {
       // The attach in progress fails because of this and reports it with more to say.
       closeDuringStart = reason
       return
@@ -533,14 +725,27 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     case .localClose:
       finishClosing()
     case .eof:
-      serverWentAway()
+      switch tracker.channelClosedByServer() {
+      case .restart(let address):
+        handOver(to: address, fresh: true)
+      case .childEnded:
+        serverWentAway()
+      case .externalEnded, .nothing:
+        // Not NeoMac's child, so how it ended cannot be seen: the window just closes
+        // (SPEC.md PROC-8).
+        finishClosing()
+      }
     }
   }
 
-  /// The channel closed without NeoMac having closed it (SPEC.md PROC-8, PROC-9).
+  /// The spawned server's channel closed without NeoMac having closed it, and with no
+  /// restart announced (SPEC.md PROC-8, PROC-9).
   private func serverWentAway() {
+    guard let child else {
+      finishClosing()
+      return
+    }
     state = .closing
-    let child = server.child
     Task { [weak self] in
       // Up to two seconds for the process to end.
       let status = await withTaskGroup(of: ExitStatus?.self) { group in
@@ -558,23 +763,34 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       case .signaled(let signal):
         self.fail(
           description: "Neovim quit unexpectedly",
-          detail: "It was terminated by signal \(signal).")
-      case .exited, nil:
-        // It exited normally, with whatever code; or it is still running after two
-        // seconds, as after `:detach`, and is left alone.
+          detail: "It was terminated by signal \(signal).",
+          end: .childEnded(.signaled(signal: signal)))
+      case .exited(let code):
+        // It exited normally, with whatever code.
+        self.attachmentEnd = .childEnded(.exited(code: code))
+        self.finishClosing()
+      case nil:
+        // Still running after two seconds, as after `:detach`: it is left alone.
         self.finishClosing()
       }
     }
   }
 
-  /// Shows the failure sheet. The window stays until its Close button is pressed.
-  private func fail(description: String, detail: String? = nil) {
+  /// Shows the failure sheet. The window stays until its Close button is pressed, attached
+  /// to no server.
+  private func fail(
+    description: String, detail: String? = nil, end: AttachmentEnd = .failure
+  ) {
     state = .failed
+    attachmentEnd = end
     cursor.stop()
+    // NeoMac closes the connection on an error (SPEC.md RPC-5, RPC-8).
+    session?.close()
+    tracker.detached()
     window.makeKeyAndOrderFront(nil)
     FailureSheet.present(
       on: window, description: description, detail: detail,
-      standardError: server.child.stderrTail
+      standardError: child?.stderrTail ?? []
     ) { [weak self] in
       self?.terminateServer()
       self?.finishClosing()
@@ -593,6 +809,9 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       NSWorkspace.shared.notificationCenter.removeObserver(motionObserver)
     }
     motionObserver = nil
+    connecting?.cancel()
+    connecting = nil
+    tracker.detached()
     session?.events.shutDown()
     session?.close()
     window.delegate = nil
@@ -617,9 +836,15 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 
   // MARK: - Checks
 
-  /// The server's process id, for the self-test.
-  var serverPID: pid_t { server.child.pid }
-  var serverCommand: ServerCommand { server.command }
+  /// The address of the server the window is attached to or connecting to, when it is
+  /// one reached by address. Nil for a spawned server, and once the window has let go.
+  var serverAddress: ServerAddress? { tracker.endpoint.address }
+  /// Whether closing the window asks the server to quit.
+  var ownsServer: Bool { tracker.endpoint.owned }
+
+  /// The spawned server's process id, for the self-test. Nil after a handover.
+  var serverPID: pid_t? { child?.pid }
+  var serverCommand: ServerCommand? { command }
   var hasSession: Bool { session != nil }
 
   /// The text of one row of the screen as last drawn, for the self-test.

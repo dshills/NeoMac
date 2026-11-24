@@ -54,9 +54,9 @@
         }
         await wait { controller.state != .starting }
         report.append("state after attach: \(controller.state)")
-        report.append("server pid: \(controller.serverPID)")
-        report.append("server command: \(controller.serverCommand.executable)")
-        report.append("server arguments: \(controller.serverCommand.arguments)")
+        report.append("server pid: \(controller.serverPID ?? 0)")
+        report.append("server command: \(controller.serverCommand?.executable ?? "none")")
+        report.append("server arguments: \(controller.serverCommand?.arguments ?? [])")
         guard controller.state == .attached else { finish(1) }
         report.append("grid of a new window: \(controller.view.fittingGridSize)")
 
@@ -246,7 +246,11 @@
         await wait { controller.state == .closed }
         report.append("state after :qa!: \(controller.state)")
         report.append("windows left: \(NSApp.windows.filter(\.isVisible).count)")
-        finish(controller.state == .closed ? 0 : 1)
+        guard controller.state == .closed else { finish(1) }
+
+        let handover = await checkHandover(delegate: delegate, report: &report)
+        report.append("windows left at the end: \(delegate.windows.controllers.count)")
+        finish(handover && delegate.windows.controllers.isEmpty ? 0 : 1)
       }
     }
 

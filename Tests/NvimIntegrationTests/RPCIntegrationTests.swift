@@ -19,8 +19,11 @@ func spawnEmbeddedNvim(
 }
 
 /// A headless Neovim listening on an address, for the socket transports.
-private final class ListeningNvim {
+final class ListeningNvim {
   private let process = Process()
+
+  var isRunning: Bool { process.isRunning }
+  var pid: pid_t { process.processIdentifier }
 
   init(address: String) throws {
     process.executableURL = try VendoredNvim.executable()

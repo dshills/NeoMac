@@ -99,7 +99,11 @@ enum ScreenCompare {
     """
 
   static func run(_ nvim: AttachedNvim) async throws -> Result {
-    let (result, frame) = try await nvim.session.requestCapturingFrame(
+    try await run(session: nvim.session)
+  }
+
+  static func run(session: UISession) async throws -> Result {
+    let (result, frame) = try await session.requestCapturingFrame(
       "nvim_exec_lua", [.string(lua), []], timeout: .seconds(5))
     let expected = try #require(result.arrayValue).map { $0.arrayValue ?? [] }
     var mismatches: [String] = []
@@ -131,7 +135,14 @@ enum ScreenCompare {
   static func expectMatch(
     _ nvim: AttachedNvim, _ step: String, sourceLocation: SourceLocation = #_sourceLocation
   ) async throws -> Result {
-    let result = try await run(nvim)
+    try await expectMatch(session: nvim.session, step, sourceLocation: sourceLocation)
+  }
+
+  @discardableResult
+  static func expectMatch(
+    session: UISession, _ step: String, sourceLocation: SourceLocation = #_sourceLocation
+  ) async throws -> Result {
+    let result = try await run(session: session)
     #expect(
       result.mismatches.isEmpty,
       "\(step): \(result.mismatches.count) mismatched cells; first: \(result.mismatches.prefix(5))",
