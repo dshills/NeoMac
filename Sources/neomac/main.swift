@@ -25,12 +25,12 @@ func enclosingApp() -> URL? {
 let app = enclosingApp()
 
 var socketPath = CLISocket.defaultPath
-#if DEBUG
-  // Tests point the tool at a socket of their own.
-  if let override = ProcessInfo.processInfo.environment["NEOMAC_CLI_SOCKET"], !override.isEmpty {
-    socketPath = override
-  }
-#endif
+// Tests, the self-test and measurement runs point the tool at a socket of their own, so
+// that they never reach a NeoMac the user has running. The variable is the caller's own
+// environment: it says where this user's tool connects, and gives access to nothing.
+if let override = ProcessInfo.processInfo.environment["NEOMAC_CLI_SOCKET"], !override.isEmpty {
+  socketPath = override
+}
 
 let client = CLIClient(
   socketPath: socketPath,

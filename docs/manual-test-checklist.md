@@ -145,13 +145,13 @@ Format: `- [ ] REQ-ID — what to do — what must be observed`
 
 ## performance and resource use (SPEC section 17)
 
-- [ ] PERF-1 — On a release build with one editor window, `:set guicursor=n-v-c:block` (no blinking) and no input for 10 seconds: an Instruments trace shows no `FlushToPresent` interval and no presented frame in that time, and the NeoMac process uses less than 50 ms of CPU time over it (`ps -o cputime` before and after). Recorded in `docs/perf-results.md`.
-- [ ] PERF-2 — From an Instruments trace of at least 1,000 direct keys, including a chord delivered through `performKeyEquivalent`: the `KeySend` interval is at most 1 ms at the 95th percentile. Recorded in `docs/perf-results.md`.
-- [ ] PERF-3 — From a trace of at least 1,000 visible-change flushes: `FlushToPresent` is at most 2 refresh intervals at the 99th percentile (33.3 ms at 60 Hz, 16.7 ms at 120 Hz). Measured on the built-in display and on a 60 Hz external display. Recorded in `docs/perf-results.md`.
-- [ ] PERF-4 — From a trace of 1,000 single characters typed in insert mode: `KeyToPresent` is at most 2 refresh intervals plus 2 ms at the 95th percentile. Recorded in `docs/perf-results.md`.
-- [ ] PERF-6 — In the reference file (`scripts/make-reference-file.sh`), hold `<C-e>` at the fastest key-repeat setting for 20 seconds: PERF-3 still holds in the trace, and the number of `nvim_input` calls equals the number of key-down events (none dropped, none sent twice). Recorded in `docs/perf-results.md`.
-- [ ] PERF-7 — With NeoMac running, `neomac` on the reference file 20 times: from starting the command to the first presented frame showing line `000001` is at most 400 ms at the 95th percentile. Recorded in `docs/perf-results.md`.
-- [ ] PERF-8 — One window in the reference config (`neomac -- --clean`, 200 by 60, default font at 13 pt) on the reference file, `<C-f>` to the last line, wait 5 seconds: `footprint -p <NeoMac pid>` reports at most 200 MB for the NeoMac process (the `nvim` process is not counted). Recorded in `docs/perf-results.md`.
+- [ ] PERF-1 — `make perf-run` reports 0 frames presented and under 50 ms of CPU time for the ten idle seconds, on each display and macOS version the release is checked on. Recorded in `docs/perf-results.md`.
+- [ ] PERF-2 — `make perf-run` reports the key send at or under 1 ms at the 95th percentile, over at least 1,000 keys including Command chords. Recorded in `docs/perf-results.md`.
+- [ ] PERF-3 — `make perf-run` reports flush to present while typing at or under 2 refresh intervals at the 99th percentile, on the built-in display and on a 60 Hz external display. Recorded in `docs/perf-results.md`. (Not met as first measured; see that file.)
+- [ ] PERF-4 — `make perf-run` reports key to the frame showing it at or under 2 refresh intervals plus 2 ms at the 95th percentile, with every typed character seen. Recorded in `docs/perf-results.md`.
+- [ ] PERF-6 — `make perf-run` reports, for `<C-e>` held in the reference file, flush to present within the PERF-3 limit and the same number of keys held, inputs sent and lines scrolled. Also by hand with the fastest Key Repeat setting: holding `<C-e>` for 20 seconds scrolls smoothly and stops at once on release. Recorded in `docs/perf-results.md`. (Flush to present not met as first measured.)
+- [ ] PERF-7 — `make perf-run` reports `neomac` on the reference file to its first frame at or under 400 ms at the 95th percentile over 20 runs. Recorded in `docs/perf-results.md`.
+- [ ] PERF-8 — `make perf-run` reports a footprint at or under 200 MB after scrolling the reference file to its end; `footprint -p <NeoMac pid>` by hand agrees. Recorded in `docs/perf-results.md`.
 - [ ] PERF-9 — Profile a release build with the Points of Interest instrument while typing and scrolling — `KeySend`, `DecodeApply`, `FlushToPresent` and `KeyToPresent` intervals appear.
 
 ## testing and release readiness (SPEC section 18)

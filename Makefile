@@ -8,7 +8,7 @@ XCODEBUILD = xcodebuild -project NeoMac.xcodeproj -scheme NeoMac \
              -configuration $(CONFIG) -derivedDataPath $(DERIVED) \
              -destination 'platform=macOS,arch=arm64'
 
-.PHONY: coverage licenses license-check fetch-nvim fetch-fixtures verify-nvim test release-check perf app run self-test lint clean
+.PHONY: perf-run coverage licenses license-check fetch-nvim fetch-fixtures verify-nvim test release-check perf app run self-test lint clean
 
 ## Download the pinned Neovim release into Vendor/nvim (checksum verified).
 fetch-nvim:
@@ -48,6 +48,11 @@ coverage:
 ## Run the performance tests in a release build; their limits apply only there.
 perf: fetch-nvim
 	swift test -c release --filter Perf
+
+## Measure PERF-1 to PERF-8 (but PERF-5) on this machine with a release build. Takes
+## about four minutes, with the NeoMac window in front throughout.
+perf-run: fetch-nvim
+	scripts/perf/collect.sh Release
 
 ## Generate the Xcode project and build NeoMac.app.
 app:

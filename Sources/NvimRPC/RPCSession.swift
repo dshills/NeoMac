@@ -73,6 +73,10 @@ public final class RPCSession: Sendable {
     public var onRequest: (@Sendable (_ method: String, _ params: [MsgPackValue]) -> RPCReply?)?
     /// Called exactly once, after every pending request has failed.
     public var onClose: (@Sendable (CloseReason) -> Void)?
+    /// Called on the reader thread each time bytes have been read from the server, before
+    /// any message they complete is handled. For timing: a handler that notes the time
+    /// here has, when a notification arrives, the time its last byte was read.
+    public var onRead: (@Sendable () -> Void)?
 
     public init(
       onNotification: (
@@ -209,7 +213,13 @@ public final class RPCSession: Sendable {
   /// Sends a request that nothing waits for, as input is sent (SPEC.md RPC-4). A successful
   /// response is discarded, an error response is logged with the method name (RPC-7), and
   /// the request is never sent again.
-  public func send(_ method: String, _ params: [MsgPackValue] = []) {
+  ///
+  /// - Parameter onWritten: called on the write queue when the request's bytes have been
+  ///   written to the connection; not called if they could not be. For timing how long
+  ///   input takes to leave (SPEC.md PERF-2).
+  public func send(
+    _ method: String, _ params: [MsgPackValue] = [], onWritten: (@Sendable () -> Void)? = nil
+  ) {
     let id: UInt32? = state.withLock { state in
       guard state.closeReason == nil, !state.localCloseRequested else { return nil }
       let id = Self.allocateID(&state)
@@ -217,7 +227,7 @@ public final class RPCSession: Sendable {
       return id
     }
     guard let id else { return }
-    enqueue(Self.encodeRequest(id: id, method: method, params: params))
+    enqueue(Self.encodeRequest(id: id, method: method, params: params), onWritten: onWritten)
   }
 
   /// Ends the session. Pending requests fail with `.closed(.localClose)`.
@@ -252,6 +262,7 @@ public final class RPCSession: Sendable {
         break
       }
       if count == 0 { break }
+      handlers.onRead?()
       decoder.feed(UnsafeRawBufferPointer(rebasing: buffer[..<count]))
       do {
         while var message = try decoder.nextMessage() {
@@ -338,10 +349,11 @@ public final class RPCSession: Sendable {
 
   // MARK: - Writing
 
-  private func enqueue(_ bytes: [UInt8]) {
+  private func enqueue(_ bytes: [UInt8], onWritten: (@Sendable () -> Void)? = nil) {
     writeQueue.async { [transport, log] in
       do {
         try transport.write(bytes)
+        onWritten?()
       } catch TransportError.closed {
         // The session is ending; whoever was waiting is told by `finish`.
       } catch {

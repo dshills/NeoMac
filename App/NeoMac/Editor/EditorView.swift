@@ -3,6 +3,7 @@ import KeyInput
 import Metal
 import NeoMacCore
 import NeoMacRender
+import NvimRPC
 import NvimUI
 import QuartzCore
 import os
@@ -17,8 +18,9 @@ import os
 final class EditorView: NSView {
   let renderer: GridRenderer
 
-  /// Called with text for `nvim_input`.
-  var onInput: ((String) -> Void)?
+  /// Called with text for `nvim_input`, and the timing of the key-down it came from when
+  /// it came from one.
+  var onInput: ((String, KeySample?) -> Void)?
   /// Called with input for `nvim_input_mouse`.
   var onMouse: ((MouseInput) -> Void)?
   /// Files dropped on the view from Finder, as paths, in the order given.
@@ -51,6 +53,22 @@ final class EditorView: NSView {
 
   /// Signpost intervals waiting for the next presented frame.
   private var pendingPresentIntervals: [(name: StaticString, state: OSSignpostIntervalState)] = []
+  /// What the next presented frame closes the timing of.
+  private var pendingTimings = PresentTimings()
+  /// The key-down being handled, until its input is sent.
+  private var currentKey: KeySample?
+  /// How many frames have been handed to the display (SPEC.md PERF-1).
+  private(set) var framesPresented = 0
+  /// When the last frame was drawn, on the display's clock.
+  private var lastDrawTime: CFTimeInterval = 0
+  /// True while a draw is waiting for the current refresh interval to end.
+  private var drawIsScheduled = false
+
+  /// Called at the start of every key-down, with the time it arrived. For measurement.
+  var onKeyDown: ((UInt64) -> Void)?
+  /// Called with each state about to be shown. For measurement: what it returns is timed
+  /// to the presentation of the frame that shows this state.
+  var timingsForState: ((FrameSnapshot) -> PresentTimings)?
 
   /// How many key-down events have resulted in input, for checking KEY-10 by hand.
   private(set) var keysSent = 0
@@ -180,14 +198,19 @@ final class EditorView: NSView {
     commandBuffer.commit()
     commandBuffer.waitUntilScheduled()
     drawable.present()
+    framesPresented += 1
   }
 
   // MARK: - Drawing
 
   /// Gives the view the state its next frame is to show.
-  func show(_ snapshot: FrameSnapshot) {
+  /// - Parameter flushTimes: when the flushes this state covers were read; the frame that
+  ///   shows it closes their timing (SPEC.md PERF-3).
+  func show(_ snapshot: FrameSnapshot, flushTimes: [FlushTime] = []) {
     renderer.setSnapshot(snapshot)
     shownSnapshot = snapshot
+    pendingTimings.flushes.append(contentsOf: flushTimes)
+    if let more = timingsForState?(snapshot) { pendingTimings.add(more) }
     if let cursor = snapshot.cursor {
       let layout = snapshot.layouts[cursor.grid]
       cursorCell = (cursor.row + (layout?.row ?? 0), cursor.col + (layout?.col ?? 0))
@@ -198,8 +221,6 @@ final class EditorView: NSView {
     metalLayer.backgroundColor = CGColor(
       srgbRed: CGFloat(background.red) / 255, green: CGFloat(background.green) / 255,
       blue: CGFloat(background.blue) / 255, alpha: 1)
-    pendingPresentIntervals.append(
-      (Signposts.flushToPresent, Signposts.signposter.beginInterval(Signposts.flushToPresent)))
     requestFrame()
   }
 
@@ -208,36 +229,103 @@ final class EditorView: NSView {
     requestFrame()
   }
 
-  /// Asks for a frame at the next display refresh, if there is anything to draw.
+  /// Asks for a frame, if there is anything to draw.
+  ///
+  /// The frame is drawn at once when none has been drawn within the last refresh
+  /// interval, and otherwise as soon as that interval is over. Both choices were
+  /// measured (docs/perf-results.md):
+  ///
+  /// - Waiting for the display link's next callback instead costs up to a whole refresh
+  ///   interval before drawing even starts: the median from flush to screen was 44 ms
+  ///   at 60 Hz, against 28 ms this way.
+  /// - Drawing more than once in a refresh interval makes it worse, not better: the
+  ///   layer shows one frame per refresh, so the extra ones queue up behind it.
+  ///
+  /// The display link is used only to pace animations, which want a frame every refresh.
   func requestFrame() {
     guard renderer.needsDisplay else { return }
-    displayLink?.isPaused = false
-  }
-
-  @objc private func displayLinkFired(_ link: CADisplayLink) {
-    guard renderer.needsDisplay, metalLayer.drawableSize.width >= 1,
-      let drawable = metalLayer.nextDrawable(),
-      let commandBuffer = renderer.makeCommandBuffer()
-    else {
-      link.isPaused = true
-      return
-    }
-    renderer.encode(into: drawable.texture, commandBuffer: commandBuffer)
-    // The link sleeps again until something else changes, unless an animation is running
-    // and wants the next frame too.
-    link.isPaused = !renderer.needsDisplay
-
-    let intervals = pendingPresentIntervals
-    pendingPresentIntervals.removeAll()
-    if !intervals.isEmpty {
-      drawable.addPresentedHandler { _ in
-        for interval in intervals {
-          Signposts.signposter.endInterval(interval.name, interval.state)
+    let now = CACurrentMediaTime()
+    let due = lastDrawTime + refreshInterval
+    if now >= due {
+      drawFrame()
+    } else if !drawIsScheduled {
+      drawIsScheduled = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + (due - now)) { [weak self] in
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          self.drawIsScheduled = false
+          self.requestFrame()
         }
       }
     }
-    commandBuffer.present(drawable)
-    commandBuffer.commit()
+  }
+
+  /// The time between two refreshes of the display the window is on.
+  private var refreshInterval: CFTimeInterval {
+    1 / Double(max(window?.screen?.maximumFramesPerSecond ?? 60, 1))
+  }
+
+  @objc private func displayLinkFired(_ link: CADisplayLink) {
+    // Only an animation keeps the link running; anything else is drawn when asked for.
+    if renderer.needsDisplay {
+      requestFrame()
+    } else {
+      link.isPaused = true
+    }
+  }
+
+  /// Draws what the renderer has and hands it to the display.
+  private func drawFrame() {
+    guard renderer.needsDisplay, metalLayer.drawableSize.width >= 1 else { return }
+    guard let drawable = metalLayer.nextDrawable(),
+      let commandBuffer = renderer.makeCommandBuffer()
+    else {
+      // Nothing to draw into just now. The display link tries again at each refresh
+      // until there is, so what is waiting to be shown is not left waiting.
+      displayLink?.isPaused = false
+      return
+    }
+    let drawn = UptimeClock.now()
+    renderer.encode(into: drawable.texture, commandBuffer: commandBuffer)
+    lastDrawTime = CACurrentMediaTime()
+    // An animation in progress wants the next frame too, and the display link paces it;
+    // otherwise nothing more is drawn until something changes (SPEC.md REND-12).
+    displayLink?.isPaused = !renderer.needsDisplay
+
+    let intervals = pendingPresentIntervals.map { PendingInterval(name: $0.name, state: $0.state) }
+    pendingPresentIntervals.removeAll()
+    var drawnTimings = pendingTimings
+    drawnTimings.drawnAt = drawn
+    let timings = drawnTimings
+    pendingTimings = PresentTimings()
+    if !intervals.isEmpty || !timings.isEmpty {
+      drawable.addPresentedHandler { [weak self] drawable in
+        for interval in intervals {
+          Signposts.signposter.endInterval(interval.name, interval.state)
+        }
+        // The time the frame reached the screen, which is not the time this is called.
+        let presented = UptimeClock.nanoseconds(fromSeconds: drawable.presentedTime)
+        if presented != 0 {
+          timings.close(presentedAt: presented)
+        } else {
+          // The system says this frame was never shown. What it would have shown is
+          // shown by the next frame that is, and timed to that one.
+          PerfLog.shared?.record("FrameNotShown", 1)
+          DispatchQueue.main.async {
+            MainActor.assumeIsolated { self?.pendingTimings.add(timings) }
+          }
+        }
+      }
+    }
+    if metalLayer.presentsWithTransaction {
+      commandBuffer.commit()
+      commandBuffer.waitUntilScheduled()
+      drawable.present()
+    } else {
+      commandBuffer.present(drawable)
+      commandBuffer.commit()
+    }
+    framesPresented += 1
   }
 
   // MARK: - Keyboard
@@ -269,14 +357,25 @@ final class EditorView: NSView {
   }
 
   override func keyDown(with event: NSEvent) {
-    handleKeyDown(event)
+    // First, the time: the key's timing starts where AppKit hands it over (PERF-2).
+    let arrived = UptimeClock.now()
+    handleKeyDown(event, arrived: arrived)
   }
 
   /// Routes one key-down (SPEC.md KEY-2, KEY-8, IME-3). Every key-down that results in
   /// input produces exactly one `nvim_input`, in the order the events arrived (KEY-10).
-  private func handleKeyDown(_ event: NSEvent) {
-    let keySend = Signposts.signposter.beginInterval(Signposts.keySend)
-    defer { Signposts.signposter.endInterval(Signposts.keySend, keySend) }
+  private func handleKeyDown(_ event: NSEvent, arrived: UInt64) {
+    // The interval ends when the input has been written, on the write queue; or here, if
+    // the key turns out to produce no input (a dead key, a step of a composition).
+    currentKey = KeySample(
+      start: arrived, signpost: Signposts.signposter.beginInterval(Signposts.keySend))
+    defer {
+      if let unsent = currentKey {
+        Signposts.signposter.endInterval(Signposts.keySend, unsent.signpost, "no input")
+        currentKey = nil
+      }
+    }
+    onKeyDown?(arrived)
     let key = keyEvent(from: event)
 
     // A Command chord is never offered to the input method, composing or not.
@@ -321,7 +420,9 @@ final class EditorView: NSView {
     keysSent += 1
     pendingPresentIntervals.append(
       (Signposts.keyToPresent, Signposts.signposter.beginInterval(Signposts.keyToPresent)))
-    onInput?(text)
+    let key = currentKey
+    currentKey = nil
+    onInput?(text, key)
   }
 
   /// The mode changed. Called for every mode change in order, so a pass through a mode
@@ -350,19 +451,71 @@ final class EditorView: NSView {
   /// one claims them and to Neovim otherwise, and Control-Tab, which AppKit uses to move
   /// between views (SPEC.md KEY-7, KEY-8).
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    let arrived = UptimeClock.now()
     guard event.type == .keyDown, window?.firstResponder === self else {
       return super.performKeyEquivalent(with: event)
     }
     let flags = event.modifierFlags
     if flags.contains(.command) {
       if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return true }
-      handleKeyDown(event)
+      handleKeyDown(event, arrived: arrived)
       return true
     }
     if flags.contains(.control) && event.keyCode == 0x30 {
-      handleKeyDown(event)
+      handleKeyDown(event, arrived: arrived)
       return true
     }
     return super.performKeyEquivalent(with: event)
+  }
+}
+
+/// A signpost interval that the next presented frame ends.
+private struct PendingInterval: @unchecked Sendable {
+  let name: StaticString
+  let state: OSSignpostIntervalState
+}
+
+/// What the presentation of one frame closes the timing of (SPEC.md PERF-3, PERF-4,
+/// PERF-7). Handed to Metal's presentation callback, which runs on a thread of its own.
+struct PresentTimings: Sendable {
+  /// The flushes the frame shows, with when each was read.
+  var flushes: [FlushTime] = []
+  /// When the key-downs arrived whose characters the frame is the first to show.
+  var echoedKeys: [UInt64] = []
+  /// When the `neomac` commands started whose file the frame is the first to show.
+  var openedFiles: [UInt64] = []
+  /// When the frame was drawn, for telling time spent before drawing from time after.
+  var drawnAt: UInt64 = 0
+
+  var isEmpty: Bool { flushes.isEmpty && echoedKeys.isEmpty && openedFiles.isEmpty }
+
+  /// Takes on what another frame was to close. When that frame was drawn is kept if
+  /// this one has no time of its own yet.
+  mutating func add(_ other: PresentTimings) {
+    if drawnAt == 0 { drawnAt = other.drawnAt }
+    flushes.append(contentsOf: other.flushes)
+    echoedKeys.append(contentsOf: other.echoedKeys)
+    openedFiles.append(contentsOf: other.openedFiles)
+  }
+
+  /// Ends everything at the frame's presentation time.
+  func close(presentedAt presented: UInt64) {
+    let log = PerfLog.shared
+    if !flushes.isEmpty, presented > drawnAt {
+      log?.record("DrawToPresent", presented - drawnAt)
+    }
+    for flush in flushes {
+      UISession.endSignpost(for: flush, presentedAt: presented)
+      log?.record("FlushToPresent", presented > flush.readTime ? presented - flush.readTime : 0)
+      log?.record("FlushToDraw", drawnAt > flush.readTime ? drawnAt - flush.readTime : 0)
+    }
+    for arrived in echoedKeys {
+      log?.record("KeyToPresent", presented > arrived ? presented - arrived : 0)
+    }
+    for started in openedFiles {
+      let elapsed = presented > started ? presented - started : 0
+      Signposts.signposter.emitEvent(Signposts.firstFileFrame, "\(elapsed) ns from start")
+      log?.record("FirstFileFrame", elapsed)
+    }
   }
 }

@@ -28,6 +28,13 @@ final class WindowManager {
   /// Arguments given to every server this manager starts, ahead of a request's own. Empty
   /// except in a self-test, which must never meet the user's configuration.
   private let argumentsForEveryServer: [String]
+  /// False in a self-test or a measurement run, which have no one to dismiss an alert:
+  /// what it would have said is kept in `alertsShown` instead.
+  private let showsAlerts: Bool
+  /// Called when a window with a spawned server has been created. For measurement.
+  var onWindowOpened: ((EditorWindowController, WindowRequest) -> Void)?
+  /// Whether new windows attach with multigrid, for a measurement run's record.
+  var settingsMultigrid: Bool { settings.multigrid }
   private(set) var controllers: [EditorWindowController] = []
   /// True between the user asking to quit and every window having closed or one refusing.
   private var isTerminating = false
@@ -36,11 +43,12 @@ final class WindowManager {
 
   init(
     settings: Settings, loginEnvironment: LoginEnvironmentSource = LoginEnvironmentSource(),
-    argumentsForEveryServer: [String] = []
+    argumentsForEveryServer: [String] = [], showsAlerts: Bool = true
   ) {
     self.settings = settings
     self.loginEnvironment = loginEnvironment
     self.argumentsForEveryServer = argumentsForEveryServer
+    self.showsAlerts = showsAlerts
   }
 
   /// The editor window menu actions apply to.
@@ -91,10 +99,12 @@ final class WindowManager {
       return .failed(alert("Neovim cannot be started", "\(error)"))
     }
 
-    return makeWindow(.spawned(server)) {
+    let outcome = makeWindow(.spawned(server)) {
       server.transport.close()
       server.child.terminate()
     }
+    if case .opened(let controller) = outcome { onWindowOpened?(controller, request) }
+    return outcome
   }
 
   /// Creates the window for a server and starts attaching to it.
@@ -262,9 +272,7 @@ final class WindowManager {
   ) -> String {
     let text = "\(message): \(detail)"
     alertsShown.append(text)
-    #if DEBUG
-      if SelfTest.isRequested { return text }
-    #endif
+    guard showsAlerts else { return text }
     let alert = NSAlert()
     alert.alertStyle = style
     alert.messageText = message

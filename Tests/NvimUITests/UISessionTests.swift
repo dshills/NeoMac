@@ -352,6 +352,52 @@ func aSupportedApiLevelIsAccepted(level: Int) async throws {
   harness.session.close()
 }
 
+// SPEC.md PERF-3: when each visible-change flush was read is kept until a frame shows it.
+@Test func theReadTimeOfEveryPublishedFlushIsKeptUntilAFrameShowsIt() async throws {
+  let harness = Harness()
+  let before = UptimeClock.now()
+  for text in ["a", "b", "c"] {
+    harness.redraw(
+      ["grid_resize", [1, 4, 1]], ["grid_line", [1, 0, 0, [[.string(text), 0]], false]],
+      ["flush", []])
+  }
+  // A flush that changes nothing visible is not one a frame is drawn for.
+  harness.redraw(["flush", []])
+  let session = harness.session
+  #expect(await eventually { session.takeSnapshot()?.sequence == 3 })
+  let after = UptimeClock.now()
+
+  // The frame drawn from flush 2 or later closes flushes 1 and 2, each once.
+  let first = session.takeFlushTimes(through: 2)
+  #expect(first.map(\.sequence) == [1, 2])
+  #expect(first.allSatisfy { $0.readTime >= before && $0.readTime <= after })
+  #expect(first[0].readTime <= first[1].readTime)
+  #expect(session.takeFlushTimes(through: 2).isEmpty)
+  let rest = session.takeFlushTimes(through: 99)
+  #expect(rest.map(\.sequence) == [3])
+  #expect(session.droppedFlushTimes == 0)
+  UISession.endSignpost(for: rest[0], presentedAt: UptimeClock.now())
+  harness.session.close()
+}
+
+@Test func flushTimesNobodyTakesAreBoundedAndTheLossIsCounted() async throws {
+  let harness = Harness()
+  harness.redraw(["grid_resize", [1, 4, 1]], ["flush", []])
+  for index in 0..<1100 {
+    harness.redraw(
+      ["grid_line", [1, 0, 0, [[.string(index.isMultiple(of: 2) ? "x" : "y"), 0]], false]],
+      ["flush", []])
+  }
+  let session = harness.session
+  #expect(await eventually { session.takeSnapshot()?.sequence == 1101 })
+  // The newest 1,024 are kept; the 77 before them were dropped and counted.
+  #expect(session.droppedFlushTimes == 77)
+  let kept = session.takeFlushTimes(through: .max)
+  #expect(kept.count == 1024)
+  #expect(kept.first?.sequence == 78 && kept.last?.sequence == 1101)
+  harness.session.close()
+}
+
 @Test func restartFollowedByTheChannelClosingIsDrainedInThatOrder() async throws {
   let harness = Harness()
   harness.redraw(["restart", ["/tmp/new-server.sock"]])

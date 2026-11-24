@@ -4,8 +4,9 @@ import NeoMacCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
-  let settings = Settings()
+  let settings = PerfRun.isRequested ? PerfRun.makeSettings() : Settings()
   private(set) lazy var windows: WindowManager = {
+    if PerfRun.isRequested { return PerfRun.makeWindowManager(settings: settings) }
     #if DEBUG
       if SelfTest.isRequested { return SelfTest.makeWindowManager(settings: settings) }
     #endif
@@ -54,6 +55,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return
       }
     #endif
+
+    if PerfRun.isRequested {
+      // A measurement run: the app drives itself and exits (scripts/perf/collect.sh).
+      cliHandler = CLIRequestHandler.start(windows: windows, socketPath: PerfRun.socketPath)
+      PerfRun.run(delegate: self)
+      return
+    }
 
     cliHandler = CLIRequestHandler.start(windows: windows)
     let launchedByCLI = LaunchArguments.isLaunchedByCLI(CommandLine.arguments)

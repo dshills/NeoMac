@@ -159,7 +159,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     window.titlebarAppearsTransparent = true
     updateMinimumSize()
 
-    view.onInput = { [weak self] text in self?.sendInput(text) }
+    view.onInput = { [weak self] text, key in self?.sendInput(text, key: key) }
     view.onGridSizeChange = { [weak self] columns, rows in
       self?.gridSizeChanged(columns: columns, rows: rows)
     }
@@ -458,7 +458,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       lastCursor = snapshot.cursor
       cursor.restartBlink()
     }
-    view.show(snapshot)
+    view.show(snapshot, flushTimes: session?.takeFlushTimes(through: snapshot.sequence) ?? [])
   }
 
   private func handle(_ event: UIEvent) {
@@ -641,10 +641,22 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
   /// The current mode's name, for enabling menu items.
   var modeName: String { view.modeName }
 
-  private func sendInput(_ text: String) {
-    guard state == .starting || state == .attached || state == .closing else { return }
+  private func sendInput(_ text: String, key: KeySample? = nil) {
+    guard state == .starting || state == .attached || state == .closing, let session else {
+      if let key { Signposts.signposter.endInterval(Signposts.keySend, key.signpost, "not sent") }
+      return
+    }
     // Not awaited and never resent (SPEC.md RPC-4, KEY-10).
-    session?.rpc.send("nvim_input", [.string(text)])
+    if let key {
+      session.rpc.send("nvim_input", [.string(text)]) {
+        // On the write queue, the bytes having gone: the end of what PERF-2 limits.
+        let written = UptimeClock.now()
+        Signposts.signposter.endInterval(Signposts.keySend, key.signpost)
+        PerfLog.shared?.record("KeySend", written > key.start ? written - key.start : 0)
+      }
+    } else {
+      session.rpc.send("nvim_input", [.string(text)])
+    }
     cursor.restartBlink()
   }
 
@@ -886,6 +898,9 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
   var serverPID: pid_t? { child?.pid }
   var serverCommand: ServerCommand? { command }
   var hasSession: Bool { session != nil }
+  /// How many flush times the session discarded untaken; a measurement run with any is
+  /// not to be trusted.
+  var droppedFlushTimes: Int { session?.droppedFlushTimes ?? 0 }
 
   /// The text of one row of the screen as last drawn, for the self-test.
   func sendForSelfTest(_ text: String) {

@@ -309,3 +309,38 @@ func aMalformedFrameClosesTheSessionAsInvalidData(frame: MsgPackValue) async {
   try? await Task.sleep(for: .milliseconds(50))
   #expect(harness.transport.writeCount == 0)
 }
+
+// SPEC.md PERF-2, PERF-3: the two hooks the timing of input and of frames hangs on.
+
+@Test func theSessionSaysWhenItHasReadAndWhenARequestHasBeenWritten() async throws {
+  let transport = InMemoryTransport()
+  let reads = Locked(0)
+  let order = Locked<[String]>([])
+  var handlers = RPCSession.Handlers(onNotification: { method, _ in
+    order.update { $0.append("handled \(method)") }
+  })
+  handlers.onRead = {
+    reads.update { $0 += 1 }
+    order.update { $0.append("read") }
+  }
+  let session = RPCSession(transport: transport, handlers: handlers)
+  session.start()
+
+  // The read is announced before the message it completes is handled.
+  transport.deliver([2, "redraw", []])
+  #expect(await eventually { order.value == ["read", "handled redraw"] })
+  #expect(reads.value == 1)
+
+  // A request that nothing waits for reports when its bytes have gone.
+  let written = Locked(false)
+  session.send("nvim_input", ["x"], onWritten: { written.update { $0 = true } })
+  #expect(await eventually { written.value })
+  #expect(transport.writtenMessages.last?[2] == "nvim_input")
+
+  // After the session has closed nothing is written, and nothing is reported written.
+  session.close()
+  let late = Locked(false)
+  session.send("nvim_input", ["y"], onWritten: { late.update { $0 = true } })
+  try await Task.sleep(for: .milliseconds(50))
+  #expect(!late.value)
+}

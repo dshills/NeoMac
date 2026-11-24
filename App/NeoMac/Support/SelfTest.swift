@@ -34,7 +34,7 @@
       return WindowManager(
         settings: settings,
         loginEnvironment: LoginEnvironmentSource { .init(environment: own, succeeded: true) },
-        argumentsForEveryServer: serverArguments)
+        argumentsForEveryServer: serverArguments, showsAlerts: false)
     }
 
     /// The socket the self-test's command-line checks use, so that a NeoMac the user has

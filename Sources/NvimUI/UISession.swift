@@ -22,21 +22,70 @@ private final class ReaderConfined<Value>: @unchecked Sendable {
   }
 }
 
+/// When a flush that changed something visible was read from the server, kept until a
+/// frame showing that flush's state, or a later one, has been presented: the difference is
+/// what SPEC.md PERF-3 limits.
+public struct FlushTime: Sendable {
+  /// The flush's sequence number, as in the `FrameSnapshot` published for it.
+  public let sequence: UInt64
+  /// When the read that completed the flush's notification returned (`UptimeClock`).
+  public let readTime: UInt64
+  /// The `FlushToPresent` signpost interval, begun when the flush was published.
+  fileprivate let signpost: SignpostState
+}
+
+/// A signpost interval in progress. The state object is only ever handed from the thread
+/// that began the interval to the one that ends it.
+private struct SignpostState: @unchecked Sendable {
+  let state: OSSignpostIntervalState
+}
+
 /// Holds the newest snapshot the consumer has not taken. Publishing replaces whatever is
 /// there: only the latest state matters for drawing.
+///
+/// It also keeps when each published flush was read, including those whose snapshot was
+/// replaced before anyone took it: the frame that finally shows a later state shows theirs
+/// too, and closes their timing with its own.
 private final class SnapshotSlot: Sendable {
-  private let snapshot = Mutex<FrameSnapshot?>(nil)
+  private struct State {
+    var snapshot: FrameSnapshot?
+    var flushTimes: [FlushTime] = []
+    var dropped = 0
+  }
 
-  func put(_ new: FrameSnapshot) {
-    snapshot.withLock { $0 = new }
+  /// The most flush times kept. Reached only if frames stop being presented while the
+  /// server keeps drawing; the oldest is then dropped and counted.
+  static let maxFlushTimes = 1024
+
+  private let state = Mutex(State())
+
+  func put(_ new: FrameSnapshot, flushTime: FlushTime) {
+    state.withLock { state in
+      state.snapshot = new
+      if state.flushTimes.count >= Self.maxFlushTimes {
+        state.flushTimes.removeFirst()
+        state.dropped += 1
+      }
+      state.flushTimes.append(flushTime)
+    }
   }
 
   func take() -> FrameSnapshot? {
-    snapshot.withLock { held in
-      defer { held = nil }
-      return held
+    state.withLock { state in
+      defer { state.snapshot = nil }
+      return state.snapshot
     }
   }
+
+  func takeFlushTimes(through sequence: UInt64) -> [FlushTime] {
+    state.withLock { state in
+      let count = state.flushTimes.prefix { $0.sequence <= sequence }.count
+      defer { state.flushTimes.removeFirst(count) }
+      return Array(state.flushTimes.prefix(count))
+    }
+  }
+
+  var droppedFlushTimes: Int { state.withLock { $0.dropped } }
 }
 
 /// One UI attachment to a Neovim server: the RPC session, the screen model fed by its
@@ -102,6 +151,8 @@ public final class UISession: Sendable {
     let slot = SnapshotSlot()
     /// Set when something was queued or published during the notification being handled.
     let dirty = ReaderConfined(false)
+    /// When the bytes now being handled were read: the read time of any flush among them.
+    let lastRead = ReaderConfined(UptimeClock.now())
 
     let emit: @Sendable (UIEvent) -> Void = { event in
       events.append(
@@ -113,11 +164,19 @@ public final class UISession: Sendable {
       UIState(
         generation: generation, limits: uiLimits, log: log, emit: emit,
         publish: { snapshot in
-          slot.put(snapshot)
+          // PERF-9: from here to the frame's presentation, visible in Instruments. The
+          // exact figure, from the read rather than from here, is worked out at
+          // presentation from `readTime`.
+          let interval = Self.signposter.beginInterval("FlushToPresent")
+          slot.put(
+            snapshot,
+            flushTime: FlushTime(
+              sequence: snapshot.sequence, readTime: lastRead.value,
+              signpost: SignpostState(state: interval)))
           dirty.value = true
         }))
 
-    let handlers = RPCSession.Handlers(
+    var handlers = RPCSession.Handlers(
       onNotification: { method, params in
         defer {
           if dirty.value {
@@ -153,6 +212,8 @@ public final class UISession: Sendable {
         onUpdate()
       })
 
+    handlers.onRead = { lastRead.value = UptimeClock.now() }
+
     self.generation = generation
     self.events = events
     self.slot = slot
@@ -168,6 +229,24 @@ public final class UISession: Sendable {
   /// Returns the newest snapshot that has not been taken yet, if there is one.
   public func takeSnapshot() -> FrameSnapshot? {
     slot.take()
+  }
+
+  /// The read times of the published flushes up to and including the one numbered
+  /// `sequence`, oldest first, each returned once. Called when the snapshot with that
+  /// number is about to be drawn: the frame that shows it closes all of them (PERF-3).
+  public func takeFlushTimes(through sequence: UInt64) -> [FlushTime] {
+    slot.takeFlushTimes(through: sequence)
+  }
+
+  /// How many flush times were discarded because none had been taken for too long. A
+  /// measurement run during which this grew is not to be trusted.
+  public var droppedFlushTimes: Int { slot.droppedFlushTimes }
+
+  /// Ends a flush's `FlushToPresent` signpost interval, noting the exact time from read to
+  /// presentation beside it.
+  public static func endSignpost(for flush: FlushTime, presentedAt presented: UInt64) {
+    let exact = presented > flush.readTime ? presented - flush.readTime : 0
+    signposter.endInterval("FlushToPresent", flush.signpost.state, "\(exact) ns from read")
   }
 
   /// Ends the session. `channelClosed(.localClose)` follows on `events`.

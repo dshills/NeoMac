@@ -257,3 +257,55 @@ private final class Counter: @unchecked Sendable {
   #expect(
     OpenRequest.destination(setting: .frontmostWindow, frontmostIsAttached: false) == .newWindow)
 }
+
+// MARK: - Performance samples (SPEC.md PERF-4)
+
+@Test func aKeyIsEchoedByTheFirstStateThatShowsItsCharacterInItsCell() {
+  var tracker = EchoTracker()
+  tracker.typed("a", column: 0, at: 100)
+  tracker.typed("b", column: 1, at: 200)
+  #expect(tracker.waitingCount == 2)
+
+  // A state that changed something else: neither character is there yet.
+  var row = ["", ""]
+  #expect(tracker.echoed { row[$0] } == [])
+  // The first character arrives; the second has not.
+  row = ["a", ""]
+  #expect(tracker.echoed { row[$0] } == [100])
+  #expect(tracker.echoed { row[$0] } == [])
+  row = ["a", "b"]
+  #expect(tracker.echoed { row[$0] } == [200])
+  #expect(tracker.waitingCount == 0)
+}
+
+@Test func oneStateCanEchoSeveralKeysAndKeysAreMatchedInOrder() {
+  var tracker = EchoTracker()
+  tracker.typed("x", column: 0, at: 1)
+  tracker.typed("y", column: 1, at: 2)
+  tracker.typed("z", column: 2, at: 3)
+  // A frame that skipped a state shows two at once.
+  #expect(tracker.echoed { ["x", "y", ""][$0] } == [1, 2])
+  // A later key's cell is not looked at while an earlier one is missing.
+  var other = EchoTracker()
+  other.typed("x", column: 0, at: 1)
+  other.typed("y", column: 1, at: 2)
+  #expect(other.echoed { ["", "y"][$0] } == [])
+  // A column the state does not have matches nothing.
+  #expect(other.echoed { _ in nil } == [])
+  #expect(other.reset() == 2)
+  #expect(other.waitingCount == 0)
+  #expect(tracker.reset() == 1)
+}
+
+@Test func percentilesAreByNearestRank() {
+  let hundred = (1...100).map { $0 }
+  #expect(Percentile.value(0.95, of: hundred) == 95)
+  #expect(Percentile.value(0.99, of: hundred) == 99)
+  #expect(Percentile.value(0.5, of: hundred) == 50)
+  #expect(Percentile.value(1.0, of: hundred) == 100)
+  // Twenty samples, as PERF-7 has: the 95th percentile is the nineteenth.
+  #expect(Percentile.value(0.95, of: (1...20).map { $0 * 10 }.shuffled()) == 190)
+  #expect(Percentile.value(0.95, of: [7]) == 7)
+  #expect(Percentile.value(0.95, of: [Int]()) == nil)
+  #expect(Percentile.value(0.0, of: [3, 1, 2]) == 1)
+}
