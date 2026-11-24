@@ -151,6 +151,9 @@ enum PerfRun {
     info.append("grid: \(view.fittingGridSize.columns)x\(view.fittingGridSize.rows)")
     info.append("font: \(view.renderer.fontSet.familyName) \(view.renderer.fontSet.size)")
     info.append("multigrid: \(windows.settingsMultigrid)")
+    info.append(
+      "draw_margin: \(EditorView.fixedMargin.map { "fixed at \($0 * 1000) ms" } ?? "adaptive")")
+    info.append("drawing: \(view.pacer.isSteady ? "late in the interval" : "at once")")
 
     // The clocks agree: the display's clock and the one everything else is timed with.
     let media = UptimeClock.nanoseconds(fromSeconds: CACurrentMediaTime())
@@ -184,18 +187,27 @@ enum PerfRun {
       return 4
     }
 
+    /// A tuning run can leave scenarios out: `NEOMAC_PERF_ONLY=keys,scroll`. A run that
+    /// does is not a full measurement, and says so.
+    let only = (ProcessInfo.processInfo.environment["NEOMAC_PERF_ONLY"] ?? "")
+      .split(separator: ",").map(String.init)
+    func wanted(_ scenario: String) -> Bool { only.isEmpty || only.contains(scenario) }
+    if !only.isEmpty { info.append("partial: \(only.joined(separator: ","))") }
+
     // PERF-1: idle. No blinking cursor, no input, nothing from the server.
-    log.begin("idle")
-    controller.sendForSelfTest("<Cmd>set guicursor=a:block<CR>")
-    await pause(3000)
-    let framesBefore = view.framesPresented
-    let cpuBefore = cpuTimeMicroseconds()
-    await pause(10_000)
-    log.record("IdleFrames", UInt64(view.framesPresented - framesBefore))
-    log.record("IdleCPUMicroseconds", cpuTimeMicroseconds() - cpuBefore)
-    controller.sendForSelfTest("<Cmd>set guicursor&<CR>")
-    await pause(300)
-    guard stillInFront("the idle measurement") else { return await abandon() }
+    if wanted("idle") {
+      log.begin("idle")
+      controller.sendForSelfTest("<Cmd>set guicursor=a:block<CR>")
+      await pause(3000)
+      let framesBefore = view.framesPresented
+      let cpuBefore = cpuTimeMicroseconds()
+      await pause(10_000)
+      log.record("IdleFrames", UInt64(view.framesPresented - framesBefore))
+      log.record("IdleCPUMicroseconds", cpuTimeMicroseconds() - cpuBefore)
+      controller.sendForSelfTest("<Cmd>set guicursor&<CR>")
+      await pause(300)
+      guard stillInFront("the idle measurement") else { return await abandon() }
+    }
 
     // PERF-2, PERF-3, PERF-4: a thousand characters typed in insert mode, ten lines of a
     // hundred, a key every 100 ms. Each character's timing ends at the frame that first
@@ -280,76 +292,82 @@ enum PerfRun {
     let top = Int(await evaluate("line('w0')", in: controller)) ?? 0
     log.record("ScrollLinesScrolled", UInt64(max(0, top - 1)))
 
-    // PERF-8: from the first line to the last with <C-f>, then the app's own footprint.
-    log.begin("memory")
-    controller.sendForSelfTest("gg")
-    await wait { rowText(controller, row: 0).hasPrefix("000001 ") }
-    guard stillInFront("scrolling") else { return await abandon() }
-    var pages = 0
-    while pages < 400 {
-      let last = await bottomLineShown(controller)
-      if last { break }
-      keys.post(character: "f", modifiers: .control)
-      pages += 1
-      await pause(50)
-    }
-    await pause(5000)
-    log.record("PagesToEnd", UInt64(pages))
-    log.record("FootprintBytes", physicalFootprint())
-    guard stillInFront("paging") else { return await abandon() }
+    if wanted("memory") {
+      // PERF-8: from the first line to the last with <C-f>, then the app's own footprint.
+      log.begin("memory")
+      controller.sendForSelfTest("gg")
+      await wait { rowText(controller, row: 0).hasPrefix("000001 ") }
+      guard stillInFront("scrolling") else { return await abandon() }
+      var pages = 0
+      while pages < 400 {
+        let last = await bottomLineShown(controller)
+        if last { break }
+        keys.post(character: "f", modifiers: .control)
+        pages += 1
+        await pause(50)
+      }
+      await pause(5000)
+      log.record("PagesToEnd", UInt64(pages))
+      log.record("FootprintBytes", physicalFootprint())
+      guard stillInFront("paging") else { return await abandon() }
 
-    // PERF-7: neomac on the reference file, twenty times, each timed from the command
-    // starting to the first frame that shows the file's first line.
-    log.begin("open")
-    let tool = (Bundle.main.resourceURL ?? Bundle.main.bundleURL)
-      .appendingPathComponent("bin/neomac")
-    var opened = 0
-    windows.onWindowOpened = { window, request in
-      guard case .commandLine(let environment) = request.origin,
-        let text = environment[startVariable], let started = UInt64(text)
-      else { return }
-      var reported = false
-      window.view.timingsForState = { snapshot in
-        var timings = PresentTimings()
-        let first = (0..<7).map { Compositor.composedText(snapshot, row: 0, col: $0) ?? "" }
-          .joined()
-        if !reported && first == "000001 " {
-          reported = true
-          timings.openedFiles = [started]
-          opened += 1
+    }
+
+    if wanted("open") {
+      // PERF-7: neomac on the reference file, twenty times, each timed from the command
+      // starting to the first frame that shows the file's first line.
+      log.begin("open")
+      let tool = (Bundle.main.resourceURL ?? Bundle.main.bundleURL)
+        .appendingPathComponent("bin/neomac")
+      var opened = 0
+      windows.onWindowOpened = { window, request in
+        guard case .commandLine(let environment) = request.origin,
+          let text = environment[startVariable], let started = UInt64(text)
+        else { return }
+        var reported = false
+        window.view.timingsForState = { snapshot in
+          var timings = PresentTimings()
+          let first = (0..<7).map { Compositor.composedText(snapshot, row: 0, col: $0) ?? "" }
+            .joined()
+          if !reported && first == "000001 " {
+            reported = true
+            timings.openedFiles = [started]
+            opened += 1
+          }
+          return timings
         }
-        return timings
       }
+      for _ in 0..<20 {
+        let known = windows.controllers
+        let expected = opened + 1
+        let process = Process()
+        process.executableURL = tool
+        process.arguments = [reference]
+        var environment = ProcessInfo.processInfo.environment
+        environment["NEOMAC_CLI_SOCKET"] = socketPath
+        environment[startVariable] = String(UptimeClock.now())
+        process.environment = environment
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+          try process.run()
+        } catch {
+          info.append("error: neomac could not be run: \(error)")
+          break
+        }
+        await wait { opened >= expected }
+        await pause(200)
+        for window in windows.controllers where !known.contains(where: { $0 === window }) {
+          window.sendForSelfTest("<Cmd>qa!<CR>")
+          await wait { window.state == .closed }
+        }
+        await pause(200)
+      }
+      windows.onWindowOpened = nil
+      log.record("WindowsOpened", UInt64(opened))
+
     }
-    for _ in 0..<20 {
-      let known = windows.controllers
-      let expected = opened + 1
-      let process = Process()
-      process.executableURL = tool
-      process.arguments = [reference]
-      var environment = ProcessInfo.processInfo.environment
-      environment["NEOMAC_CLI_SOCKET"] = socketPath
-      environment[startVariable] = String(UptimeClock.now())
-      process.environment = environment
-      process.standardInput = FileHandle.nullDevice
-      process.standardOutput = FileHandle.nullDevice
-      process.standardError = FileHandle.nullDevice
-      do {
-        try process.run()
-      } catch {
-        info.append("error: neomac could not be run: \(error)")
-        break
-      }
-      await wait { opened >= expected }
-      await pause(200)
-      for window in windows.controllers where !known.contains(where: { $0 === window }) {
-        window.sendForSelfTest("<Cmd>qa!<CR>")
-        await wait { window.state == .closed }
-      }
-      await pause(200)
-    }
-    windows.onWindowOpened = nil
-    log.record("WindowsOpened", UInt64(opened))
 
     log.begin("end")
     log.record("FlushTimesDropped", UInt64(controller.droppedFlushTimes))

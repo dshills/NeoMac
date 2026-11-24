@@ -114,20 +114,66 @@ One change was made as a result and is in the code: frames are drawn as soon as 
 are wanted rather than at the display link's next callback. Before it, the median from
 flush to screen was 43.8 ms and PERF-4 was at 49 ms; after it, 28.1 ms and 35 ms.
 
+## Drawing late in the interval: tried, and left switched off
+
+The obvious remedy for the second cause is to draw each interval's one frame as late
+as possible, just ahead of the refresh, so that everything arriving in the interval is
+in it and nothing waits for the next. It is built (`FramePacer` in `NeoMacCore`: it
+learns where the refreshes fall from the times frames were shown, and draws a margin
+before the next one, the margin following how long recent frames took to draw) and it
+was measured over some twenty runs. It is **off by default**; `NEOMAC_DRAW_LATE=1` in
+the environment turns it on.
+
+When the machine was quiet it did what was hoped for typing, in every such run:
+
+| | Drawn at once | Drawn late |
+|---|---|---|
+| PERF-3 typing: flush to screen, p99 | 47.5 ms | 34.8 ms |
+| PERF-4 key to the frame showing it, p95 | 35.2 ms | 35.0 ms |
+| PERF-6 scrolling: flush to screen, p99 | 48.6 ms | 48.6 ms |
+
+The prediction of the refreshes was exact (the error was under 10 microseconds), the
+timer fired within 0.1 ms of the chosen moment, and 99.8% of typed characters were
+shown at the refresh after the one they were drawn ahead of.
+
+It is not on by default for two reasons.
+
+- **A frame that misses costs a whole refresh, and how often frames miss was not under
+  control.** In three runs most or many frames missed, for no reason visible in the
+  app's own figures: the same margin that gave 0.2% misses in one run gave 4%, 41% or
+  100% in others. In those runs typing was worse than drawing at once is: PERF-3
+  between 48 and 64 ms, PERF-4 between 37 and 55 ms. The runs were made whenever the
+  machine had been idle for a minute, with whatever else was on the screen, so what
+  differed between them is not known; it is the window server's side of the hand-over.
+- **It did nothing for scrolling.** Frames that take 3 to 4 ms to draw, one for every
+  refresh, were shown a refresh late whatever the margin, up to 6 ms. Three further
+  things were tried for that and measured: a margin based on when the GPU finished
+  the frame (typing got worse, scrolling no better); leaving one refresh without a
+  frame after a late one, to let frames catch up (they were late again within a few
+  frames); and falling back to drawing at once for two seconds after a late frame
+  (that version, measured once, in a run where frames were often late, was at 55 ms
+  for PERF-3 and 49 ms for PERF-4).
+
+So drawing at once stays: its figures are the same from run to run, and its worst case
+is the one in the table above. Drawing late is there to be tried again when the cause
+of the missed refreshes is understood, for which the run records, for every paced
+frame, which refresh it was drawn for and which one it was shown at.
+
 ## What could still be done, and the decision it needs
 
-- **Draw late in each refresh interval instead of at once.** If the one frame of an
-  interval is drawn a few milliseconds before the interval ends, every flush of that
-  interval is in it, and none waits for the next. That should bring the p99 of PERF-3
-  and PERF-6 from about 48 ms to about two intervals plus the few milliseconds of
-  margin, and take PERF-4 off its limit. It needs the app to track where in the
-  refresh interval it is, and it is not built.
+- **Find out why late-drawn frames sometimes miss their refresh**, and what a frame
+  that takes several milliseconds needs in order not to. If that can be made
+  dependable, drawing late brings the p99 of PERF-3 to about 35 ms, as measured.
+- **Make scroll frames cheaper to draw.** They take 3 to 4 ms against under 1 ms for a
+  typed character, because every row moves and is rebuilt. Reusing rows that only
+  moved would shorten them, and with them the time each scroll frame is in hand.
 - **Even then PERF-3 as written is not met**: its limit is exactly the two intervals
   the window server takes in the worst case, with no allowance for the app's own time.
+  The best figure measured by any means was 34.8 ms against 33.33 ms.
   PERF-4, which allows two intervals plus 2 ms, has the same shape and is on its limit
   for the same reason.
 
 So the limit of PERF-3 (and with it PERF-6) is for the project's owner to settle: for
-example two refresh intervals plus a few milliseconds with late drawing, or three
-intervals as things are. `specs/PLAN.md` says a change to a performance limit is to be
+example three refresh intervals as things are, or two plus a few milliseconds if late
+drawing can be made dependable. `specs/PLAN.md` says a change to a performance limit is to be
 agreed before anything is built around it.

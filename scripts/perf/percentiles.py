@@ -60,6 +60,8 @@ def judge(samples, info):
     frame = 1e9 / refresh
     if info.get("build") != "release":
         problems.append(f"this is a {info.get('build', 'unknown')} build; the limits are for release")
+    if "partial" in info:
+        problems.append(f"only some scenarios were run ({info['partial']})")
     if "error" in info:
         problems.append(info["error"])
     if info.get("valid") != "true":
@@ -131,7 +133,8 @@ def report(rows, problems, info):
         f"Measured on {info.get('model', '?')} ({info.get('cpu', '?')}), "
         f"{info.get('macos', '?')}, display at {info.get('refresh_hz', '?')} Hz, "
         f"{info.get('build', '?')} build, grid {info.get('grid', '?')}, "
-        f"{info.get('font', '?')}, multigrid {info.get('multigrid', '?')}.",
+        f"{info.get('font', '?')}, multigrid {info.get('multigrid', '?')}, "
+        f"frames drawn {info.get('drawing', 'at once')}.",
         "",
         "| Requirement | What | Result | Limit | Samples | Met |",
         "|---|---|---|---|---|---|",

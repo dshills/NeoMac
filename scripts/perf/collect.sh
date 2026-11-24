@@ -37,7 +37,12 @@ echo "Measuring; keep the NeoMac window in front until it closes (about four min
 # Through Launch Services, as a user starts it: an app started straight from a shell is
 # not made the active app, its window is not in front, and its frames do not reach the
 # screen. -n: a copy of its own even if NeoMac is running; -W: wait for it to finish.
-open -n -W --env "NEOMAC_PERF=$OUT" "$APP"
+# NEOMAC_PERF_ONLY and NEOMAC_PERF_MARGIN_MS, when set, are for trying things out: a run
+# of only some scenarios, or with a fixed draw margin, is not a measurement to record.
+# NEOMAC_DRAW_LATE=1 measures the app with late drawing on (see docs/perf-results.md).
+open -n -W --env "NEOMAC_PERF=$OUT" --env "NEOMAC_PERF_ONLY=${NEOMAC_PERF_ONLY:-}" \
+  --env "NEOMAC_PERF_MARGIN_MS=${NEOMAC_PERF_MARGIN_MS:-}" \
+  --env "NEOMAC_DRAW_LATE=${NEOMAC_DRAW_LATE:-}" "$APP"
 [ -f "$OUT/samples.csv" ] || { echo "error: the run wrote no samples" >&2; exit 1; }
 if grep -q '^error: ' "$OUT/info.txt"; then
   grep '^error: ' "$OUT/info.txt" >&2

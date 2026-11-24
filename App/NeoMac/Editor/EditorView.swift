@@ -61,8 +61,38 @@ final class EditorView: NSView {
   private(set) var framesPresented = 0
   /// When the last frame was drawn, on the display's clock.
   private var lastDrawTime: CFTimeInterval = 0
-  /// True while a draw is waiting for the current refresh interval to end.
+  /// True while a draw is waiting for its moment.
   private var drawIsScheduled = false
+  private var scheduledDraw = FramePacer.Decision(time: 0, refresh: nil)
+  /// The refresh the last frame was drawn ahead of, when it was paced.
+  private var lastDrawRefresh: CFTimeInterval?
+  /// Decides when each frame is drawn.
+  private(set) var pacer = FramePacer(
+    period: 1.0 / 60, margin: EditorView.fixedMargin ?? FramePacer.minimumMargin,
+    isSteady: false)
+  /// Fires at the moment the pacer chose. Strict, with no leeway: a millisecond late is
+  /// a refresh missed.
+  private let drawTimer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
+  private var screenObserver: (any NSObjectProtocol)?
+
+  /// Whether frames are drawn late in each refresh interval, just ahead of the refresh
+  /// (`FramePacer`), rather than as soon as they are wanted. Off unless
+  /// `NEOMAC_DRAW_LATE=1` is in the environment: it was measured (docs/perf-results.md)
+  /// to cut the worst of the time from flush to screen while typing by a quarter when
+  /// the machine is quiet, and to make it worse than drawing at once when it is not,
+  /// so it is here to be tried, not to be relied on.
+  static let drawsLate = ProcessInfo.processInfo.environment["NEOMAC_DRAW_LATE"] == "1"
+
+  /// A measurement run can fix the margin, to see what a value does; otherwise the
+  /// pacer sets it from how long frames take to draw.
+  static let fixedMargin: CFTimeInterval? = {
+    guard PerfRun.isRequested,
+      let text = ProcessInfo.processInfo.environment["NEOMAC_PERF_MARGIN_MS"],
+      let milliseconds = Double(text), milliseconds > 0
+    else { return nil }
+    return milliseconds / 1000
+  }()
+  static var hasFixedMargin: Bool { fixedMargin != nil }
 
   /// Called at the start of every key-down, with the time it arrived. For measurement.
   var onKeyDown: ((UInt64) -> Void)?
@@ -78,6 +108,10 @@ final class EditorView: NSView {
     super.init(frame: frame)
     wantsLayer = true
     registerForFileDrops()
+    drawTimer.setEventHandler { [weak self] in
+      MainActor.assumeIsolated { self?.drawScheduledFrame() }
+    }
+    drawTimer.activate()
     layerContentsRedrawPolicy = .never
     metalLayer.device = device
     metalLayer.pixelFormat = GridRenderer.pixelFormat
@@ -123,12 +157,20 @@ final class EditorView: NSView {
     super.viewDidMoveToWindow()
     displayLink?.invalidate()
     displayLink = nil
+    if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+    screenObserver = nil
     guard window != nil else { return }
     let link = displayLink(target: self, selector: #selector(displayLinkFired(_:)))
     link.add(to: .main, forMode: .common)
     link.isPaused = true
     displayLink = link
     updateBacking()
+    updatePacerForScreen()
+    screenObserver = NotificationCenter.default.addObserver(
+      forName: NSWindow.didChangeScreenNotification, object: window, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.updatePacerForScreen() }
+    }
   }
 
   override func viewDidChangeBackingProperties() {
@@ -231,38 +273,53 @@ final class EditorView: NSView {
 
   /// Asks for a frame, if there is anything to draw.
   ///
-  /// The frame is drawn at once when none has been drawn within the last refresh
-  /// interval, and otherwise as soon as that interval is over. Both choices were
-  /// measured (docs/perf-results.md):
+  /// It is drawn at once, unless one was drawn within the last refresh interval, in
+  /// which case as soon as that interval is over. The choices were measured
+  /// (docs/perf-results.md):
   ///
-  /// - Waiting for the display link's next callback instead costs up to a whole refresh
-  ///   interval before drawing even starts: the median from flush to screen was 44 ms
-  ///   at 60 Hz, against 28 ms this way.
-  /// - Drawing more than once in a refresh interval makes it worse, not better: the
-  ///   layer shows one frame per refresh, so the extra ones queue up behind it.
+  /// - Waiting for the display link's next callback costs up to a whole refresh interval
+  ///   before drawing even starts: the median from flush to screen was 44 ms at 60 Hz,
+  ///   against 28 ms this way.
+  /// - Drawing more than once in a refresh interval is worse: the layer shows one frame
+  ///   per refresh, so the extra ones queue up behind it.
+  /// - Drawing late in the interval (`drawsLate`) is better when it works and worse when
+  ///   it does not, and is off by default.
   ///
   /// The display link is used only to pace animations, which want a frame every refresh.
   func requestFrame() {
-    guard renderer.needsDisplay else { return }
+    guard renderer.needsDisplay, !drawIsScheduled else { return }
     let now = CACurrentMediaTime()
-    let due = lastDrawTime + refreshInterval
-    if now >= due {
-      drawFrame()
-    } else if !drawIsScheduled {
+    let decision = pacer.decide(now: now, lastDraw: lastDrawTime, lastRefresh: lastDrawRefresh)
+    if decision.time <= now {
+      drawFrame(aimedAt: decision.refresh)
+    } else {
       drawIsScheduled = true
-      DispatchQueue.main.asyncAfter(deadline: .now() + (due - now)) { [weak self] in
-        MainActor.assumeIsolated {
-          guard let self else { return }
-          self.drawIsScheduled = false
-          self.requestFrame()
-        }
-      }
+      scheduledDraw = decision
+      drawTimer.schedule(
+        deadline: .now() + (decision.time - now), repeating: .never, leeway: .nanoseconds(0))
     }
   }
 
-  /// The time between two refreshes of the display the window is on.
-  private var refreshInterval: CFTimeInterval {
-    1 / Double(max(window?.screen?.maximumFramesPerSecond ?? 60, 1))
+  /// The timer has fired: the moment the pacer chose.
+  private func drawScheduledFrame() {
+    guard drawIsScheduled else { return }
+    drawIsScheduled = false
+    if PerfLog.shared != nil {
+      let late = CACurrentMediaTime() - scheduledDraw.time
+      PerfLog.shared?.record("DrawTimerLate", UptimeClock.nanoseconds(fromSeconds: max(late, 0)))
+    }
+    drawFrame(aimedAt: scheduledDraw.refresh)
+  }
+
+  /// Tells the pacer about the display the window is on now.
+  private func updatePacerForScreen() {
+    guard let screen = window?.screen else { return }
+    let shortest = screen.minimumRefreshInterval
+    let longest = screen.maximumRefreshInterval
+    let period = shortest > 0 ? shortest : 1 / Double(max(screen.maximumFramesPerSecond, 1))
+    // A display that varies its rate cannot be drawn for in advance.
+    let steady = shortest > 0 && abs(longest - shortest) < 1e-6
+    pacer.reset(period: period, isSteady: Self.drawsLate && steady)
   }
 
   @objc private func displayLinkFired(_ link: CADisplayLink) {
@@ -275,8 +332,11 @@ final class EditorView: NSView {
   }
 
   /// Draws what the renderer has and hands it to the display.
-  private func drawFrame() {
+  /// - Parameter refresh: the refresh a paced frame is drawn just ahead of; nil for a
+  ///   frame drawn at once.
+  private func drawFrame(aimedAt refresh: CFTimeInterval?) {
     guard renderer.needsDisplay, metalLayer.drawableSize.width >= 1 else { return }
+    let began = CACurrentMediaTime()
     guard let drawable = metalLayer.nextDrawable(),
       let commandBuffer = renderer.makeCommandBuffer()
     else {
@@ -287,7 +347,10 @@ final class EditorView: NSView {
     }
     let drawn = UptimeClock.now()
     renderer.encode(into: drawable.texture, commandBuffer: commandBuffer)
-    lastDrawTime = CACurrentMediaTime()
+    // A paced frame counts from when it began; one drawn at once from now, so that the
+    // next keeps a whole refresh interval's distance from the end of this one.
+    lastDrawTime = refresh == nil ? CACurrentMediaTime() : began
+    lastDrawRefresh = refresh
     // An animation in progress wants the next frame too, and the display link paces it;
     // otherwise nothing more is drawn until something changes (SPEC.md REND-12).
     displayLink?.isPaused = !renderer.needsDisplay
@@ -296,23 +359,40 @@ final class EditorView: NSView {
     pendingPresentIntervals.removeAll()
     var drawnTimings = pendingTimings
     drawnTimings.drawnAt = drawn
+    drawnTimings.aimedAt = refresh ?? 0
+    drawnTimings.period = pacer.period
+    if PerfLog.shared != nil {
+      PerfLog.shared?.record("DrawMargin", UptimeClock.nanoseconds(fromSeconds: pacer.margin))
+      PerfLog.shared?.record(refresh == nil ? "DrawnAtOnce" : "DrawnPaced", 1)
+    }
     let timings = drawnTimings
     pendingTimings = PresentTimings()
-    if !intervals.isEmpty || !timings.isEmpty {
-      drawable.addPresentedHandler { [weak self] drawable in
-        for interval in intervals {
-          Signposts.signposter.endInterval(interval.name, interval.state)
-        }
-        // The time the frame reached the screen, which is not the time this is called.
-        let presented = UptimeClock.nanoseconds(fromSeconds: drawable.presentedTime)
-        if presented != 0 {
-          timings.close(presentedAt: presented)
-        } else {
-          // The system says this frame was never shown. What it would have shown is
-          // shown by the next frame that is, and timed to that one.
-          PerfLog.shared?.record("FrameNotShown", 1)
-          DispatchQueue.main.async {
-            MainActor.assumeIsolated { self?.pendingTimings.add(timings) }
+    drawable.addPresentedHandler { [weak self] drawable in
+      for interval in intervals {
+        Signposts.signposter.endInterval(interval.name, interval.state)
+      }
+      // The time the frame reached the screen, which is not the time this is called.
+      let shown = drawable.presentedTime
+      let presented = UptimeClock.nanoseconds(fromSeconds: shown)
+      if presented != 0 {
+        timings.close(presentedAt: presented)
+      } else if !timings.isEmpty {
+        PerfLog.shared?.record("FrameNotShown", 1)
+      }
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          if shown > 0 {
+            // A refresh happened then: what the pacer goes by. It is also told which
+            // refresh the frame was meant for, and stops drawing late for a while if
+            // the frame did not make it.
+            let before = self.pacer.pausedUntil
+            self.pacer.shown(at: shown, aimedAt: timings.aimedAt > 0 ? timings.aimedAt : nil)
+            if self.pacer.pausedUntil > before { PerfLog.shared?.record("PacingPaused", 1) }
+          } else if !timings.isEmpty {
+            // The system says this frame was never shown. What it would have shown is
+            // shown by the next frame that is, and timed to that one.
+            self.pendingTimings.add(timings)
           }
         }
       }
@@ -326,6 +406,10 @@ final class EditorView: NSView {
       commandBuffer.commit()
     }
     framesPresented += 1
+    // How long that took sets how early the next one has to start.
+    let cost = CACurrentMediaTime() - began
+    if !Self.hasFixedMargin { pacer.drew(taking: cost) }
+    PerfLog.shared?.record("DrawDuration", UptimeClock.nanoseconds(fromSeconds: cost))
   }
 
   // MARK: - Keyboard
@@ -486,6 +570,10 @@ struct PresentTimings: Sendable {
   var openedFiles: [UInt64] = []
   /// When the frame was drawn, for telling time spent before drawing from time after.
   var drawnAt: UInt64 = 0
+  /// The refresh a paced frame was drawn just ahead of, in seconds; 0 for one drawn at
+  /// once. With `period`, it says how many refreshes after that one the frame was shown.
+  var aimedAt: Double = 0
+  var period: Double = 0
 
   var isEmpty: Bool { flushes.isEmpty && echoedKeys.isEmpty && openedFiles.isEmpty }
 
@@ -503,6 +591,13 @@ struct PresentTimings: Sendable {
     let log = PerfLog.shared
     if !flushes.isEmpty, presented > drawnAt {
       log?.record("DrawToPresent", presented - drawnAt)
+    }
+    if let log, aimedAt > 0, period > 0 {
+      // A frame drawn just ahead of a refresh is expected one refresh after it.
+      let refreshes = (Double(presented) / 1e9 - aimedAt) / period
+      log.record("RefreshesAfterAim", UInt64(max(0, refreshes.rounded())))
+      let off = abs(refreshes - refreshes.rounded()) * period
+      log.record("RefreshPredictionError", UptimeClock.nanoseconds(fromSeconds: off))
     }
     for flush in flushes {
       UISession.endSignpost(for: flush, presentedAt: presented)
