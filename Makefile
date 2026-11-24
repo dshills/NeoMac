@@ -8,7 +8,7 @@ XCODEBUILD = xcodebuild -project NeoMac.xcodeproj -scheme NeoMac \
              -configuration $(CONFIG) -derivedDataPath $(DERIVED) \
              -destination 'platform=macOS,arch=arm64'
 
-.PHONY: perf-run coverage licenses license-check fetch-nvim fetch-fixtures verify-nvim test release-check perf app run self-test lint clean
+.PHONY: icon install perf-run coverage licenses license-check fetch-nvim fetch-fixtures verify-nvim test release-check perf app run self-test lint clean
 
 ## Download the pinned Neovim release into Vendor/nvim (checksum verified).
 fetch-nvim:
@@ -79,6 +79,18 @@ licenses:
 ## Check that a license text is bundled for every component of the pinned Neovim.
 license-check:
 	scripts/license-inventory.sh
+
+## Draw the app icon again at every size (scripts/make-icon.swift).
+icon:
+	swift scripts/make-icon.swift
+
+## Build the release app and put it in /Applications, replacing the copy there. It is
+## signed ad hoc: for use on this Mac, not for giving to anyone (see scripts/release.sh).
+install: fetch-nvim
+	$(MAKE) app CONFIG=Release
+	rm -rf /Applications/NeoMac.app
+	ditto $(DERIVED)/Build/Products/Release/NeoMac.app /Applications/NeoMac.app
+	@echo "Installed /Applications/NeoMac.app"
 
 ## Check formatting and lint rules.
 lint:
