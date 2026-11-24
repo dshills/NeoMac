@@ -117,6 +117,10 @@ final class EditorView: NSView {
     metalLayer.pixelFormat = GridRenderer.pixelFormat
     metalLayer.framebufferOnly = true
     metalLayer.isOpaque = true
+    // Neovim's colours are sRGB (SPEC.md REND-4), and the layer has to be told so: a
+    // layer with no colour space has its values sent to the display as they are, and on
+    // a wide-gamut display every colour then comes out more saturated than it should.
+    metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
     // While the window is being resized the last frame stays where it is, at its own
     // size, anchored to the top-left corner; it is never stretched.
     metalLayer.contentsGravity = .topLeft
