@@ -5,8 +5,7 @@ TEST-4 asks for PERF-1 to PERF-8 to be met and recorded with the hardware model 
 display's refresh rate before 1.0 is released.
 
 **As measured here, PERF-3 and PERF-6 are not met, and PERF-4 is on its limit: under it
-in seven runs of ten and over it in three, never by more than 0.6 ms either way but
-once.** The others are met. Why, and what can be done, is below.
+in ten runs of thirteen and over it in three, by at most 0.6 ms.** The others are met. Why, and what can be done, is below.
 
 ## Machine
 
@@ -30,7 +29,7 @@ Not measured: a 120 Hz display, and macOS 15.
 | PERF-1 Idle: CPU time in 10 s | under 50 ms | 12.2 ms | | yes |
 | PERF-2 Key send, p95 | 1 ms | 0.41 ms | 2,611 | yes |
 | PERF-3 Flush to present, p99 | 33.33 ms (2 refresh intervals) | **47.48 ms** | 1,225 | **no** |
-| PERF-4 Key to the frame showing it, p95 | 35.33 ms (2 intervals + 2 ms) | 35.20 ms | 1,000 | **not reliably**: in 7 runs of 10 |
+| PERF-4 Key to the frame showing it, p95 | 35.33 ms (2 intervals + 2 ms) | 35.20 ms | 1,000 | **not reliably**: in 10 runs of 13 |
 | PERF-5 Decode, p95 | 4 ms | 0.49 ms | | yes |
 | PERF-6 Sustained scrolling: flush to present, p99 | 33.33 ms | **48.61 ms** | 2,496 | **no** |
 | PERF-6 Sustained scrolling: keys held / inputs sent / lines Neovim scrolled | all equal (KEY-10) | 1,333 / 1,333 / 1,333 | | yes |
@@ -268,12 +267,82 @@ Nothing else changed beyond its usual spread: PERF-3 47.4 to 47.5 ms, PERF-7 117
 where the three runs before were under it by 0.02 to 0.18 ms; a typed character's
 frame builds the same one or two rows as before and was drawn slightly faster (0.83
 against 0.92 ms), so this is taken to be the same figure sitting on its limit. All
-told PERF-4 has now been under the limit in seven runs of ten.
+told PERF-4 had then been under the limit in seven runs of ten.
 
 What is left in a paced scroll frame is mostly what any frame costs after a pause
 (putting the frame's quads together, its buffer and encoder), plus the scroll
 animation, which draws the scrolled region a second time and builds the one or two
 rows that have just gone out of view on each of its frames.
+
+## Three more ways to the screen, tried and rejected (2026-11-25)
+
+Each was measured with partial runs (typing and scrolling only), and the one that
+looked good with six full runs, alternating with the present behaviour, and then on a
+screen with something else moving on it (`scripts/perf/moving-window.swift`). None is
+in the app.
+
+**The system's display link for Metal layers (`CAMetalDisplayLink`).** It hands out
+each frame's drawable and says when the frame will be shown. Asked for a latency of
+2, 1 and 0.5 frames, it called back 49.8 ms (three refresh intervals) before the
+presentation every time, and every frame was shown exactly then: flush to screen was
+60 ms at the median and 67 ms at p99 while typing, 63 and 65 ms while scrolling.
+Apple's documentation says as much: only 1.0 and 2.0 are accepted, and "the final
+latency may be bigger if the system needs more time, such as for windowed modes on
+macOS". Drawing at once is 20 ms better.
+
+**Not keeping to the display's sync (`displaySyncEnabled = false`).** The layer then
+passes each frame to the window server at once instead of holding it for the next
+refresh.
+
+| Still screen | In step (as now) | Out of step, every frame | Out of step, frames on their own only |
+|---|---|---|---|
+| Typing: key to screen, median | 26.9 to 27.2 ms | 24.3 ms (in an earlier batch, where in step gave 27.7 to 28.1 ms) | 22.4 to 22.7 ms |
+| Typing: drawing to screen, median / p95 / longest | 26.5 / 31.7 / 35 ms | 22.3 / 30.7 / 47.5 ms | 22.0 to 22.3 / 31.2 to 31.5 / 44.6 to 48.3 ms |
+| Typing frames more than 36 ms from drawing to screen | 0 of 1,125 | not counted | 5 to 16 of 1,125 |
+| PERF-3 typing: flush to screen, p99 | 48.1 to 48.5 ms | 47.5 to 47.8 ms | 48.0 to 48.5 ms |
+| PERF-4 key to the frame showing it, p95 | 32.70 ms | 32.56 ms | 32.54 to 32.62 ms |
+| PERF-6 scrolling: flush to screen, p99 | 48.6 ms | **63.6 to 63.9 ms** | 48.6 ms |
+| PERF-7 window open, p95 of 20 | 103 to 105 ms | not measured | 118 to 124 ms |
+
+Out of step, a typed character is on screen 4.5 ms sooner on average; frames that
+follow one another every refresh do worse, so the third column kept those in step
+(a frame counted as following when the one before was drawn within 2.5 intervals, or
+an animation was running). On a still screen that column is a gain for typing and a
+small loss for opening a window. **On a screen with another window animating it is not
+dependable:** in one of two runs every frame, in step or not, took a refresh and a
+half longer (key to screen 43 ms at the median, scrolling 48 ms at the median and
+65 ms at p99), and in the other scrolling's p99 was 62 ms; keeping every frame in
+step gave 27 ms and 48 ms in both runs, the same as on a still screen. An editor is
+rarely alone on the screen, so every frame stays in step.
+
+Also measured out of step: with no wait between frames (more than one frame per
+refresh interval) they queue, as they do in step: scrolling's p99 was 112 ms, and
+95 ms with a 4 ms wait. One frame per refresh interval stays.
+
+**Drawing late (`NEOMAC_DRAW_LATE`) with frames out of step.** Out of step, a frame
+drawn a fixed 4, 6 or 8 ms before a refresh was shown 20.53, 22.53 and 24.53 ms later
+at the median and within 0.07 ms of that at p95, and 0 to 2 typing frames in about
+1,050 were late, where in step a third to a half were: the hand-over that was not
+dependable is the layer's wait for the refresh. But it did not pay: every typed frame
+now waits for its moment, so the median from flush to screen went from 23 to 30 ms
+and PERF-4 from 32.6 to between 37.5 and 41.4 ms, for a p99 of 37.4 ms at best; with
+the margin following the drawing time PERF-3's p99 was 48.2 ms. While scrolling a
+fifth of the frames were a refresh late and PERF-6's p99 was 50 to 65 ms. And it
+would inherit the trouble with a busy screen.
+
+What these say about the limit itself: the window server puts a frame on the screen
+at the first refresh that begins, usually, some 12 to 16 ms after it gets the frame
+(17 ms and more when the layer keeps step), and shows one frame of a window per refresh. A flush
+that arrives just after a frame has gone out therefore waits up to one interval to be
+drawn and up to two more to be seen: the 48 ms of PERF-3 and PERF-6. Nothing tried
+here or before moves that in a window without making something else worse.
+
+**PERF-4 again.** In the six full runs of this comparison it was 32.54 to 32.70 ms,
+against 34.7 to 35.9 ms in most earlier runs. Nothing in the app accounts for it; the
+figure has a step in it. Nine typed characters in ten are on screen within 32.6 ms in
+every run, and the next few in a hundred take 2 to 3 ms longer, so the 95th percentile
+falls on one side of that step or the other. It has now been under its limit in ten
+full runs of thirteen.
 
 ## What could still be done, and the decision it needs
 
