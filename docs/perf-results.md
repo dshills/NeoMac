@@ -5,7 +5,7 @@ TEST-4 asks for PERF-1 to PERF-8 to be met and recorded with the hardware model 
 display's refresh rate before 1.0 is released.
 
 **As measured here, PERF-3 and PERF-6 are not met, and PERF-4 is on its limit: under it
-in ten runs of thirteen and over it in three, by at most 0.6 ms.** The others are met. Why, and what can be done, is below.
+in eleven full runs of fourteen and over it in three, by at most 0.6 ms.** The others are met. Why, and what can be done, is below.
 
 ## Machine
 
@@ -17,7 +17,7 @@ in ten runs of thirteen and over it in three, by at most 0.6 ms.** The others ar
 | Display | 5120 x 1440 at 60 Hz: a refresh interval of 16.67 ms |
 | Neovim | v0.12.6 (the pinned release), started with `--clean` |
 | Build | Release, 200 x 60 grid, Menlo 13 pt, multigrid on |
-| Date | 2026-11-24 |
+| Date | 2026-11-24 and 2026-11-25 |
 
 Not measured: a 120 Hz display, and macOS 15.
 
@@ -26,19 +26,23 @@ Not measured: a 120 Hz display, and macOS 15.
 | Requirement | Limit | Result | Samples | Met |
 |---|---|---|---|---|
 | PERF-1 Idle: frames in 10 s | 0 | 0 | | yes |
-| PERF-1 Idle: CPU time in 10 s | under 50 ms | 12.2 ms | | yes |
-| PERF-2 Key send, p95 | 1 ms | 0.41 ms | 2,611 | yes |
-| PERF-3 Flush to present, p99 | 33.33 ms (2 refresh intervals) | **47.48 ms** | 1,225 | **no** |
-| PERF-4 Key to the frame showing it, p95 | 35.33 ms (2 intervals + 2 ms) | 35.20 ms | 1,000 | **not reliably**: in 10 runs of 13 |
+| PERF-1 Idle: CPU time in 10 s | under 50 ms | 7.7 ms | | yes |
+| PERF-2 Key send, p95 | 1 ms | 0.23 ms | 2,611 | yes |
+| PERF-3 Flush to present, p99 | 33.33 ms (2 refresh intervals) | **48.10 ms** | 1,225 | **no** |
+| PERF-4 Key to the frame showing it, p95 | 35.33 ms (2 intervals + 2 ms) | 32.70 ms | 1,000 | **not reliably**: in 11 runs of 14 |
 | PERF-5 Decode, p95 | 4 ms | 0.49 ms | | yes |
-| PERF-6 Sustained scrolling: flush to present, p99 | 33.33 ms | **48.61 ms** | 2,496 | **no** |
+| PERF-6 Sustained scrolling: flush to present, p99 | 33.33 ms | **48.66 ms** | 2,596 | **no** |
 | PERF-6 Sustained scrolling: keys held / inputs sent / lines Neovim scrolled | all equal (KEY-10) | 1,333 / 1,333 / 1,333 | | yes |
-| PERF-7 Window open, p95 of 20 | 400 ms | 121.6 ms | 20 | yes |
-| PERF-8 Memory | 200 MB | 68.5 MB | | yes |
+| PERF-7 Window open, p95 of 20 | 400 ms | 99.7 ms | 20 | yes |
+| PERF-8 Memory | 200 MB | 76.5 MB | | yes |
 
-PERF-4 was 32.7, 35.9, 35.2 and 35.2 ms in four runs against a limit of 35.33 ms. The
-table shows the last of those. It is not to be counted as met until it is under the
-limit every time.
+The table is the last full run, made on 2026-11-25 with the app as it now is (the rows
+a scroll moves are kept, see below). The sections that follow are in the order things
+were found out, and each gives its own figures.
+
+PERF-4 was 32.7, 35.9, 35.2 and 35.2 ms in the first four runs against a limit of
+35.33 ms. It is not to be counted as met until it is under the limit every time; why
+it falls either side is in "PERF-4 again" below.
 
 ### Three more runs, with nothing else running
 

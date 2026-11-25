@@ -30,7 +30,10 @@
     /// it neither goes by what the user has chosen nor changes it.
     static func makeSettings() -> NeoMacCore.Settings {
       let name = "com.dshills.neomac.selftest"
-      let defaults = UserDefaults(suiteName: name) ?? .standard
+      // Never the user's own store: a run that cannot have its own does not run.
+      guard let defaults = UserDefaults(suiteName: name) else {
+        fatalError("no settings store named \(name)")
+      }
       defaults.removePersistentDomain(forName: name)
       return NeoMacCore.Settings(defaults: defaults)
     }

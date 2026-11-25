@@ -34,7 +34,10 @@ enum PerfRun {
   /// The settings of a measurement run: the defaults, and a 200 by 60 window.
   static func makeSettings() -> NeoMacCore.Settings {
     let name = "com.dshills.neomac.perf"
-    let defaults = UserDefaults(suiteName: name) ?? .standard
+    // Never the user's own store: a run that cannot have its own does not run.
+    guard let defaults = UserDefaults(suiteName: name) else {
+      fatalError("no settings store named \(name)")
+    }
     defaults.removePersistentDomain(forName: name)
     let settings = NeoMacCore.Settings(defaults: defaults)
     settings.newWindowGridSize = (200, 60)
