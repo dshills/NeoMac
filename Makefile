@@ -64,8 +64,9 @@ run: app
 	open $(APP)
 
 ## Launch the debug app, have it type into its own window, and save what it shows
-## to SELF_TEST_DIR/frame.png with a report beside it. A self-test launch always
-## starts Neovim with --clean, so it never touches a real configuration.
+## to SELF_TEST_DIR/frame.png with a report beside it, and pictures of richer
+## scenes (scene-*.png) to look at. A self-test launch always starts Neovim with
+## --clean and keeps settings of its own, so it never touches a real configuration.
 SELF_TEST_DIR ?= $(DERIVED)/self-test
 self-test: app
 	rm -rf $(SELF_TEST_DIR) && mkdir -p $(SELF_TEST_DIR)

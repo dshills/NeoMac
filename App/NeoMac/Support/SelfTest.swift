@@ -26,6 +26,15 @@
     /// No user configuration, no plugins from user directories, no shada, no swap file.
     static let serverArguments = ["--clean", "-n"]
 
+    /// The settings of a self-test launch: the defaults, in a store of its own, so that
+    /// it neither goes by what the user has chosen nor changes it.
+    static func makeSettings() -> NeoMacCore.Settings {
+      let name = "com.dshills.neomac.selftest"
+      let defaults = UserDefaults(suiteName: name) ?? .standard
+      defaults.removePersistentDomain(forName: name)
+      return NeoMacCore.Settings(defaults: defaults)
+    }
+
     /// The window manager of a self-test launch: every server it starts is a clean
     /// Neovim, and the login shell, and with it the user's startup files, is never run;
     /// the app's own environment stands in for the shell's.
@@ -275,11 +284,12 @@
         report.append("windows left: \(NSApp.windows.filter(\.isVisible).count)")
         guard controller.state == .closed else { finish(1) }
 
+        let scenes = await checkScenes(delegate: delegate, directory: directory, report: &report)
         let handover = await checkHandover(delegate: delegate, report: &report)
         let files = await checkFilesAndCLI(
           delegate: delegate, directory: directory, report: &report)
         report.append("windows left at the end: \(delegate.windows.controllers.count)")
-        finish(handover && files && delegate.windows.controllers.isEmpty ? 0 : 1)
+        finish(scenes && handover && files && delegate.windows.controllers.isEmpty ? 0 : 1)
       }
     }
 
@@ -311,7 +321,7 @@
     }
 
     /// Draws the view's current state into an offscreen texture and saves it as a PNG.
-    private static func writeFrame(of controller: EditorWindowController, to path: String) -> Bool {
+    static func writeFrame(of controller: EditorWindowController, to path: String) -> Bool {
       let renderer = controller.view.renderer
       let size = controller.view.bounds.size
       let width = Int(size.width * renderer.scale)

@@ -4,7 +4,13 @@ import NeoMacCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
-  let settings = PerfRun.isRequested ? PerfRun.makeSettings() : Settings()
+  let settings: NeoMacCore.Settings = {
+    if PerfRun.isRequested { return PerfRun.makeSettings() }
+    #if DEBUG
+      if SelfTest.isRequested { return SelfTest.makeSettings() }
+    #endif
+    return Settings()
+  }()
   private(set) lazy var windows: WindowManager = {
     if PerfRun.isRequested { return PerfRun.makeWindowManager(settings: settings) }
     #if DEBUG
