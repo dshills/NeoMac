@@ -92,7 +92,19 @@ final class Shaper {
     return shaped
   }
 
+  /// Shapes a run that is in neither cache. Core Text looks for a fallback font when the
+  /// face has no glyph for the text, and that is a call to the font registry like any
+  /// other (see `FontSet.withRegistry`): a test that shaped such text while another
+  /// thread was creating a font hung for good. So shaping has the registry to itself.
   private func shapeWithCoreText(
+    _ text: String, cells: [String], face: FontFace, ligatures: Bool
+  ) -> ShapedRun {
+    FontSet.withRegistry {
+      shapeHoldingRegistry(text, cells: cells, face: face, ligatures: ligatures)
+    }
+  }
+
+  private func shapeHoldingRegistry(
     _ text: String, cells: [String], face: FontFace, ligatures: Bool
   ) -> ShapedRun {
     shapeCount += 1

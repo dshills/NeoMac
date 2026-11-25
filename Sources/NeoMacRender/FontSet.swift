@@ -36,7 +36,8 @@ public struct FontSet {
   private let fonts: [CTFont]
   private let slanted: [Bool]
 
-  /// Held while Core Text is asked to find or derive a font. Those calls go to the
+  /// Held while Core Text is asked to find or derive a font, and while it shapes text,
+  /// which finds a fallback font when the face lacks a glyph. Those calls go to the
   /// system's font registry and wait for its answer; several at once from one process
   /// have been seen to leave every one of them waiting for good (the test suite, which
   /// creates fonts on many threads, hung this way about one run in ten). One at a time
