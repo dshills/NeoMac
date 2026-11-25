@@ -72,6 +72,10 @@ public final class GridRenderer {
     var incarnation: UInt64
     var width: Int
     var rows: [RowCache?]
+    /// The rows that have scrolled out of view and are drawn beside the grid while a
+    /// scroll is animated, as built for the last frame: the same rows are wanted for
+    /// every frame of the animation.
+    var scrolledOut: [(cells: [Cell], row: RowCache)] = []
   }
 
   /// What every cached row was built against. Rows built against anything else are stale.
@@ -153,6 +157,10 @@ public final class GridRenderer {
   /// How many rows the last frame had to build, for tests. A row found again at another
   /// place after a scroll is not built and not counted.
   public private(set) var rowsRebuiltInLastDraw = 0
+
+  /// How many rows that had scrolled out of view the last frame had to build for a
+  /// scroll animation, for tests.
+  public private(set) var scrolledOutRowsBuiltInLastDraw = 0
 
   public init(
     device: MTLDevice, fontSet: FontSet = .systemMonospaced(), linespace: CGFloat = 0,
@@ -296,6 +304,7 @@ public final class GridRenderer {
   public func encode(into target: MTLTexture, commandBuffer: MTLCommandBuffer) {
     needsDisplay = false
     rowsRebuiltInLastDraw = 0
+    scrolledOutRowsBuiltInLastDraw = 0
 
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = target
@@ -501,8 +510,10 @@ public final class GridRenderer {
           isAnimating = true
           prepared.append(
             scrollLayer(
-              grid, cache: cache, layout: positioned.layout, origin: origin, offsetRows: rows,
+              grid, cache: &cache, layout: positioned.layout, origin: origin, offsetRows: rows,
               snapshot))
+        } else {
+          cache.scrolledOut.removeAll()
         }
       }
       gridCaches[grid.id] = cache
@@ -546,7 +557,7 @@ public final class GridRenderer {
 
   /// The scrolling region of a grid, drawn `offsetRows` rows away from its place.
   private func scrollLayer(
-    _ grid: Grid, cache: GridCache, layout: WindowLayout?, origin: SIMD2<Float>,
+    _ grid: Grid, cache: inout GridCache, layout: WindowLayout?, origin: SIMD2<Float>,
     offsetRows: Double, _ snapshot: FrameSnapshot
   ) -> PreparedGrid {
     let cellWidth = Float(metrics.cellWidth)
@@ -592,9 +603,22 @@ public final class GridRenderer {
     for row in top..<bottom {
       if let built = cache.rows[row] { layer.append(built, top: Float(row) * cellHeight) }
     }
+    // The rows that scrolled out are the same from one frame of the animation to the
+    // next, so each is built once. Comparing cells is cheap: a snapshot shares its
+    // rows with the one before, and equal arrays that share storage compare at once.
+    var kept: [(cells: [Cell], row: RowCache)] = []
     for (row, cells) in borrowed where cells.count == grid.width {
-      layer.append(buildRow(cells, version: 0, snapshot), top: Float(row) * cellHeight)
+      let built: RowCache
+      if let known = cache.scrolledOut.first(where: { $0.cells == cells }) {
+        built = known.row
+      } else {
+        built = buildRow(cells, version: 0, snapshot)
+        scrolledOutRowsBuiltInLastDraw += 1
+      }
+      kept.append((cells, built))
+      layer.append(built, top: Float(row) * cellHeight)
     }
+    cache.scrolledOut = kept
     return layer
   }
 

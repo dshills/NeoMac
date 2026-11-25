@@ -244,6 +244,53 @@ struct ScrollRenderTests {
     #expect(!stage.renderer.needsDisplay)
   }
 
+  @Test func theRowsThatScrolledOutAreBuiltOnceForAnAnimation() throws {
+    let scene = try Scene()
+    let (stage, setTime) = try stage(duration: 1)
+    setTime(10)
+    _ = try stage.render(try scene.snapshot())
+
+    try scene.scroll(by: 2)
+    let after = try scene.snapshot()
+    setTime(20)
+    // The first frame of the animation needs the two rows that went out at the top...
+    _ = try stage.render(after)
+    #expect(stage.renderer.scrolledOutRowsBuiltInLastDraw == 2)
+    // ...and the frames after it use them as they are, and are the same pictures a
+    // renderer that builds them afresh draws.
+    setTime(20.3)
+    let middle = try stage.render(after)
+    #expect(stage.renderer.scrolledOutRowsBuiltInLastDraw == 0)
+    setTime(20.6)
+    let later = try stage.render(after)
+    #expect(stage.renderer.scrolledOutRowsBuiltInLastDraw == 0)
+    #expect(later != middle)
+
+    // A second renderer, made to forget everything it has built before the frame at
+    // 20.3, has to build what that frame still shows of them, and draws the same.
+    let (other, setOtherTime) = try self.stage(duration: 1)
+    let otherScene = try Scene()
+    setOtherTime(10)
+    _ = try other.render(try otherScene.snapshot())
+    try otherScene.scroll(by: 2)
+    setOtherTime(20)
+    _ = try other.render(try otherScene.snapshot())
+    other.renderer.ligatures = false
+    other.renderer.ligatures = true
+    setOtherTime(20.3)
+    #expect(try other.render(try otherScene.snapshot()) == middle)
+    #expect(other.renderer.scrolledOutRowsBuiltInLastDraw > 0)
+
+    // When the animation is over they are let go; another scroll builds its own.
+    setTime(22)
+    _ = try stage.render(after)
+    #expect(!stage.renderer.isAnimating)
+    try scene.scroll(by: 1)
+    setTime(30)
+    _ = try stage.render(try scene.snapshot())
+    #expect(stage.renderer.scrolledOutRowsBuiltInLastDraw == 1)
+  }
+
   @Test func scrollingUpAnimatesFromThePreviousPictureToo() throws {
     let scene = try Scene()
     let (stage, setTime) = try stage(duration: 1)
