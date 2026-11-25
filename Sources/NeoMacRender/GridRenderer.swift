@@ -45,11 +45,13 @@ public enum RendererError: Error {
 /// Draws `FrameSnapshot`s with Metal (SPEC.md REND-1).
 ///
 /// The renderer keeps, for every row it has drawn, the quads that draw it and the row
-/// version they were built from. A frame rebuilds exactly the rows whose version differs
-/// from the snapshot in hand, so it does not matter how many snapshots were skipped in
-/// between (plan decision A3d). A new session generation, a new grid incarnation, a change
-/// to the highlight table or default colours, and a change of font or scale each discard
-/// what they make stale.
+/// version they were built from. A frame builds exactly the rows whose version it does
+/// not have, so it does not matter how many snapshots were skipped in between (plan
+/// decision A3d). A row that a scroll moved keeps its version, and its quads are kept
+/// with it: they are stored relative to the row's own top and placed when the frame is
+/// put together, so a scroll builds only the rows that came into view (decision D21).
+/// A new session generation, a new grid incarnation, a change to the highlight table or
+/// default colours, and a change of font or scale each discard what they make stale.
 ///
 /// A frame is built in two steps: first every stale row is rebuilt, which requests every
 /// glyph the frame needs from the atlas; only then are draw calls encoded. The atlas is
@@ -57,6 +59,7 @@ public enum RendererError: Error {
 ///
 /// Not thread-safe: create and use a renderer on one thread.
 public final class GridRenderer {
+  /// One row's quads, in pixels relative to the row's top-left corner.
   private struct RowCache {
     var version: UInt64
     var solid: [QuadInstance] = []
@@ -147,7 +150,8 @@ public final class GridRenderer {
   /// Set by `setSnapshot`, `setScale` and `setFont`; cleared by drawing.
   public private(set) var needsDisplay = false
 
-  /// How many rows the last frame had to rebuild, for tests.
+  /// How many rows the last frame had to build, for tests. A row found again at another
+  /// place after a scroll is not built and not counted.
   public private(set) var rowsRebuiltInLastDraw = 0
 
   public init(
@@ -380,6 +384,27 @@ public final class GridRenderer {
     var solid: [QuadInstance] = []
     var glyphs: [Int: [QuadInstance]] = [:]
     var decorations: [QuadInstance] = []
+
+    /// Adds a row's quads, placed with the row's top at `top`.
+    mutating func append(_ row: RowCache, top: Float) {
+      Self.append(row.solid, to: &solid, top: top)
+      for (page, instances) in row.glyphs {
+        Self.append(instances, to: &glyphs[page, default: []], top: top)
+      }
+      Self.append(row.decorations, to: &decorations, top: top)
+    }
+
+    private static func append(
+      _ quads: [QuadInstance], to target: inout [QuadInstance], top: Float
+    ) {
+      guard !quads.isEmpty else { return }
+      let start = target.count
+      target.append(contentsOf: quads)
+      guard top != 0 else { return }
+      target.withUnsafeMutableBufferPointer { placed in
+        for index in start..<placed.count { placed[index].origin.y += top }
+      }
+    }
   }
 
   /// Rebuilds whatever is stale and returns every visible grid's quads, in drawing order.
@@ -436,18 +461,31 @@ public final class GridRenderer {
           size: SIMD2(Float(grid.width) * cellWidth, Float(grid.height) * cellHeight),
           color: Self.color(snapshot.defaultColors.background), kind: QuadInstance.solid))
 
+      // The rows as they were before this frame, and those built in it, by version:
+      // where a row that a scroll moved is found again. Made only when some row is not
+      // where it was.
+      var earlier: [UInt64: RowCache]?
       for row in 0..<grid.height {
-        if cache.rows[row]?.version != grid.rowVersions[row] {
-          cache.rows[row] = buildRow(
-            grid.rows[row], row: row, version: grid.rowVersions[row], snapshot)
-          rowsRebuiltInLastDraw += 1
+        let version = grid.rowVersions[row]
+        if cache.rows[row]?.version != version {
+          if earlier == nil {
+            earlier = Dictionary(
+              cache.rows.lazy.compactMap { $0 }.map { ($0.version, $0) },
+              uniquingKeysWith: { first, _ in first })
+          }
+          if let moved = earlier?[version] {
+            cache.rows[row] = moved
+          } else {
+            let built = buildRow(grid.rows[row], version: version, snapshot)
+            cache.rows[row] = built
+            // Two rows of one frame can hold the same new cells: built once.
+            earlier?[version] = built
+            rowsRebuiltInLastDraw += 1
+          }
         }
-        guard let built = cache.rows[row] else { continue }
-        result.solid.append(contentsOf: built.solid)
-        for (page, instances) in built.glyphs {
-          result.glyphs[page, default: []].append(contentsOf: instances)
+        if let built = cache.rows[row] {
+          result.append(built, top: Float(row) * cellHeight)
         }
-        result.decorations.append(contentsOf: built.decorations)
       }
       prepared.append(result)
 
@@ -551,18 +589,11 @@ public final class GridRenderer {
         origin: SIMD2(0, Float(top - extra) * cellHeight),
         size: SIMD2(Float(grid.width) * cellWidth, Float(bottom - top + 2 * extra) * cellHeight),
         color: Self.color(snapshot.defaultColors.background), kind: QuadInstance.solid))
-    func append(_ row: RowCache) {
-      layer.solid.append(contentsOf: row.solid)
-      for (page, instances) in row.glyphs {
-        layer.glyphs[page, default: []].append(contentsOf: instances)
-      }
-      layer.decorations.append(contentsOf: row.decorations)
-    }
     for row in top..<bottom {
-      if let built = cache.rows[row] { append(built) }
+      if let built = cache.rows[row] { layer.append(built, top: Float(row) * cellHeight) }
     }
     for (row, cells) in borrowed where cells.count == grid.width {
-      append(buildRow(cells, row: row, version: 0, snapshot))
+      layer.append(buildRow(cells, version: 0, snapshot), top: Float(row) * cellHeight)
     }
     return layer
   }
@@ -729,15 +760,13 @@ public final class GridRenderer {
     SIMD4(Float(rgb.red) / 255, Float(rgb.green) / 255, Float(rgb.blue) / 255, 1)
   }
 
-  /// Builds the quads for one row, in pixels relative to the grid's top-left corner.
-  private func buildRow(
-    _ cells: [Cell], row: Int, version: UInt64, _ snapshot: FrameSnapshot
-  ) -> RowCache {
+  /// Builds the quads for one row, in pixels relative to the row's top-left corner, so
+  /// that they serve wherever in its grid the row is.
+  private func buildRow(_ cells: [Cell], version: UInt64, _ snapshot: FrameSnapshot) -> RowCache {
     var built = RowCache(version: version)
     let defaults = snapshot.defaultColors
     let cellWidth = Float(metrics.cellWidth)
     let cellHeight = Float(metrics.cellHeight)
-    let rowTop = Float(row) * cellHeight
     let thickness = Float(metrics.lineThickness)
 
     /// The colours a cell is drawn with, after `reverse` (SPEC.md REND-3).
@@ -755,7 +784,7 @@ public final class GridRenderer {
       if let runColor, runColor != defaults.background {
         built.solid.append(
           QuadInstance(
-            origin: SIMD2(Float(runStart) * cellWidth, rowTop),
+            origin: SIMD2(Float(runStart) * cellWidth, 0),
             size: SIMD2(Float(end - runStart) * cellWidth, cellHeight),
             color: Self.color(runColor), kind: QuadInstance.solid))
       }
@@ -815,13 +844,13 @@ public final class GridRenderer {
         }
         if end - col >= 2 {
           appendRun(
-            cells[col..<end], attributes: attributes, left: cellLeft, top: rowTop,
+            cells[col..<end], attributes: attributes, left: cellLeft, top: 0,
             color: foreground, to: &built.glyphs)
         } else {
           // An empty cell is the right half of a double-width character: the glyph of
           // the cell before it already covers it (SPEC.md GRID-4).
           appendGlyphs(
-            of: cell, attributes: attributes, left: cellLeft, top: rowTop, color: foreground,
+            of: cell, attributes: attributes, left: cellLeft, top: 0, color: foreground,
             to: &built.glyphs)
         }
         glyphsDoneUntil = end
@@ -830,7 +859,7 @@ public final class GridRenderer {
       // Underlines take the special colour, or the foreground when there is none.
       if attributes.underline != .none {
         let color = attributes.special.map(Self.color) ?? foreground
-        let top = rowTop + Float(metrics.underlineTop)
+        let top = Float(metrics.underlineTop)
         func line(_ kind: UInt32, top: Float, height: Float, period: Float = 0) {
           built.decorations.append(
             QuadInstance(
@@ -850,7 +879,7 @@ public final class GridRenderer {
         case .curl:
           // A band three strokes high, kept inside the cell.
           let height = min(thickness * 3 + 1, cellHeight)
-          let bandTop = min(top - thickness, rowTop + cellHeight - height)
+          let bandTop = min(top - thickness, cellHeight - height)
           line(QuadInstance.undercurl, top: bandTop, height: height, period: cellWidth)
         case .dotted:
           line(QuadInstance.dotted, top: top, height: thickness, period: thickness * 2)
@@ -861,7 +890,7 @@ public final class GridRenderer {
       if attributes.strikethrough {
         built.decorations.append(
           QuadInstance(
-            origin: SIMD2(cellLeft, rowTop + Float(metrics.strikethroughTop)),
+            origin: SIMD2(cellLeft, Float(metrics.strikethroughTop)),
             size: SIMD2(cellWidth, thickness), color: foreground, kind: QuadInstance.solid))
       }
     }

@@ -1,10 +1,12 @@
 /// One grid of cells.
 ///
 /// Rows are separate copy-on-write arrays, so a published `FrameSnapshot` shares every row
-/// that has not changed since. Each row carries a version that is replaced whenever the
-/// row's cells change; the renderer rebuilds exactly the rows whose version differs from
-/// the one it last drew (plan decision A3d). Versions never repeat within one incarnation
-/// of a grid, and the incarnation changes whenever a grid id is created again.
+/// that has not changed since. Each row carries a version that stands for its cells: a
+/// new one whenever they are edited, and the same one wherever a whole row is moved by a
+/// scroll. So within one incarnation and width of a grid, two rows with one version hold
+/// the same cells, in the same snapshot or in different ones. The renderer rebuilds
+/// exactly the rows whose version it has not built (plan decisions A3d and D21). The
+/// incarnation changes whenever a grid id is created again.
 public struct Grid: Sendable {
   public let id: Int
   /// Distinguishes this grid from an earlier grid that had the same id in this session.
@@ -93,7 +95,9 @@ public struct Grid: Sendable {
 
   /// Copies cells within the region `[top, bot) x [left, right)`: up by `count` rows when
   /// `count` is positive, down when negative. The rows scrolled into view keep their old
-  /// cells; Neovim sends their new content separately. The caller has checked the bounds.
+  /// cells; Neovim sends their new content separately. A row moved whole takes its
+  /// version with it, which is how the renderer knows it has already built it; a row
+  /// only part of which moved is a new row. The caller has checked the bounds.
   mutating func scroll(top: Int, bot: Int, left: Int, right: Int, rows count: Int) -> Bool {
     let regionHeight = bot - top
     guard count != 0, abs(count) < regionHeight, right > left else { return false }
@@ -109,12 +113,13 @@ public struct Grid: Sendable {
         // Moving the whole row array keeps it shared with any snapshot that holds it.
         guard rows[destination] != rows[source] else { continue }
         rows[destination] = rows[source]
+        rowVersions[destination] = rowVersions[source]
       } else {
         guard rows[destination][left..<right] != rows[source][left..<right] else { continue }
         let moved = Array(rows[source][left..<right])
         rows[destination].replaceSubrange(left..<right, with: moved)
+        rowVersions[destination] = nextVersion()
       }
-      rowVersions[destination] = nextVersion()
       changed = true
     }
     return changed

@@ -5,7 +5,7 @@ TEST-4 asks for PERF-1 to PERF-8 to be met and recorded with the hardware model 
 display's refresh rate before 1.0 is released.
 
 **As measured here, PERF-3 and PERF-6 are not met, and PERF-4 is on its limit: under it
-in six runs of seven and over it in one, never by more than 0.6 ms either way but
+in seven runs of ten and over it in three, never by more than 0.6 ms either way but
 once.** The others are met. Why, and what can be done, is below.
 
 ## Machine
@@ -30,7 +30,7 @@ Not measured: a 120 Hz display, and macOS 15.
 | PERF-1 Idle: CPU time in 10 s | under 50 ms | 12.2 ms | | yes |
 | PERF-2 Key send, p95 | 1 ms | 0.41 ms | 2,611 | yes |
 | PERF-3 Flush to present, p99 | 33.33 ms (2 refresh intervals) | **47.48 ms** | 1,225 | **no** |
-| PERF-4 Key to the frame showing it, p95 | 35.33 ms (2 intervals + 2 ms) | 35.20 ms | 1,000 | **not reliably**: in 6 runs of 7 |
+| PERF-4 Key to the frame showing it, p95 | 35.33 ms (2 intervals + 2 ms) | 35.20 ms | 1,000 | **not reliably**: in 7 runs of 10 |
 | PERF-5 Decode, p95 | 4 ms | 0.49 ms | | yes |
 | PERF-6 Sustained scrolling: flush to present, p99 | 33.33 ms | **48.61 ms** | 2,496 | **no** |
 | PERF-6 Sustained scrolling: keys held / inputs sent / lines Neovim scrolled | all equal (KEY-10) | 1,333 / 1,333 / 1,333 | | yes |
@@ -233,17 +233,58 @@ every row that moved is built again), 0.35 ms is making the frame's buffer and e
 and the rest is under 0.2 ms. A typed character's frame, which builds one or two rows,
 takes 0.9 ms in the app.
 
+### Since then: the rows a scroll moves are kept (2026-11-25)
+
+A row that a scroll moves whole now keeps its quads, so a scroll frame builds only the
+rows that came into view: two in the benchmark (the new last line and the ruler)
+instead of 59. How it is done is decision D21 in `specs/PLAN.md`. The same benchmark,
+release build, no window:
+
+| The same scroll frame | Before: median (p95) | After: median (p95) |
+|---|---|---|
+| Frames back to back, animation off | 0.68 ms (0.86) | 0.12 ms (0.14 to 0.22) |
+| Frames back to back, animation on | 0.76 ms (0.98) | 0.18 to 0.21 ms (0.22 to 0.29) |
+| A frame every 1/60 s, asleep in between, animation on | 2.92 ms (4.26) | 1.10 to 1.34 ms (1.89 to 2.42) |
+| A frame every 1/60 s, asleep in between, animation off | not measured | 0.82 ms (1.67) |
+
+In the running app, three measurement runs after the change against the three before
+it (same machine, left alone both times):
+
+| Sustained scrolling in the app | Before | After |
+|---|---|---|
+| Drawing a scroll frame, median (p95) | 2.95 to 3.06 ms (3.6 to 3.8) | 1.47 to 1.49 ms (1.72 to 1.75) |
+| Frames shown in the 20 s of scrolling | 1,008 to 1,014 | 1,098 to 1,100 |
+| Flush read to drawing started, median | 9.8 to 10.1 ms | 9.2 to 9.3 ms |
+| Drawing started to on screen, median (p95) | 27.9 to 28.1 ms (37.0 to 37.6) | 26.3 to 27.0 ms (34.8 to 35.1) |
+| PERF-6 flush to present, median | 44.2 to 44.5 ms | 31.1 to 31.2 ms |
+| PERF-6 flush to present, p99 | 48.5 ms | 48.3 to 48.4 ms |
+
+So the scroll frame costs half what it did, about nine in a hundred more frames reach
+the screen, and the typical scrolled line is on screen 13 ms sooner. **PERF-6 is still
+not met**: its p99 is set by the two refresh intervals after drawing and did not move.
+Nothing else changed beyond its usual spread: PERF-3 47.4 to 47.5 ms, PERF-7 117 to
+119 ms, PERF-8 73 to 75 MB, PERF-1 and PERF-2 met. PERF-4 was 34.68, 35.44 and
+35.44 ms against 35.33 ms, so over its limit in two of these three runs by 0.11 ms,
+where the three runs before were under it by 0.02 to 0.18 ms; a typed character's
+frame builds the same one or two rows as before and was drawn slightly faster (0.83
+against 0.92 ms), so this is taken to be the same figure sitting on its limit. All
+told PERF-4 has now been under the limit in seven runs of ten.
+
+What is left in a paced scroll frame is mostly what any frame costs after a pause
+(putting the frame's quads together, its buffer and encoder), plus the scroll
+animation, which draws the scrolled region a second time and builds the one or two
+rows that have just gone out of view on each of its frames.
+
 ## What could still be done, and the decision it needs
 
 - **Find out why late-drawn frames sometimes miss their refresh**, and what a frame
   that takes several milliseconds needs in order not to. If that can be made
   dependable, drawing late brings the p99 of PERF-3 to about 35 ms, as measured.
-- **Build fewer rows in a scroll frame.** A scroll frame builds every row that moved
-  again, which is most of its 3 ms (see "Where a scroll frame's time goes"). Keeping
-  the moved rows and building only the new ones would bring it near the 0.9 ms of a
-  typed character. It would not bring PERF-6 inside its limit, which is set by the
-  two refresh intervals after drawing, but it is processor time saved on every scroll
-  frame, and it matters more at 120 Hz, where 3 ms is over a third of the interval.
+- **Build fewer rows in a scroll frame: done** (see "Since then" above). It does not
+  bring PERF-6 inside its limit, which is set by the two refresh intervals after
+  drawing; it is processor time saved on every scroll frame, and it matters more at
+  120 Hz, where 3 ms was over a third of the interval. In the app it halved the cost
+  of a scroll frame and took 13 ms off the median time from flush to screen.
 - **Even then PERF-3 as written is not met**: its limit is exactly the two intervals
   the window server takes in the worst case, with no allowance for the app's own time.
   The best figure measured by any means was 34.8 ms against 33.33 ms.

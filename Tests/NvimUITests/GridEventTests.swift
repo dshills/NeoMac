@@ -108,12 +108,15 @@ private func allRows(_ screen: Screen) -> [String] {
   try screen.redraw(["grid_scroll", [1, 1, 5, 0, 4, 2, 0]])
   #expect(allRows(screen) == ["aaaa", "dddd", "eeee", "dddd", "eeee"])
 
+  // A row moved whole takes its version with it (plan decision D21).
   let after = try #require(screen.state.grid(1)?.rowVersions)
-  #expect(after[0] == versions[0])
-  #expect(after[1] != versions[1])
-  #expect(after[2] != versions[2])
-  #expect(after[3] == versions[3])
-  #expect(after[4] == versions[4])
+  #expect(after == [versions[0], versions[3], versions[4], versions[3], versions[4]])
+
+  // Writing to a row scrolled into view gives that row, and no other, a new version.
+  try screen.put("ffff", row: 3)
+  let written = try #require(screen.state.grid(1)?.rowVersions)
+  #expect(written[3] != after[3] && !versions.contains(written[3]))
+  #expect(written[1] == after[1])
 }
 
 @Test func gridScrollDownMovesRowsTowardsTheBottom() throws {
@@ -129,6 +132,17 @@ private func allRows(_ screen: Screen) -> [String] {
 
   try screen.redraw(["grid_scroll", [1, 0, 5, 1, 3, -2, 0]])
   #expect(allRows(screen) == ["abba", "bccb", "cbbc", "dccd", "edde"])
+}
+
+@Test func aRowOnlyPartOfWhichMovedGetsAVersionNoRowHadBefore() throws {
+  // Plan decision D21: a version stands for a whole row's cells.
+  var screen = try fiveRows()
+  let versions = try #require(screen.state.grid(1)?.rowVersions)
+  try screen.redraw(["grid_scroll", [1, 0, 5, 1, 3, 1, 0]])
+  let after = try #require(screen.state.grid(1)?.rowVersions)
+  #expect(after[4] == versions[4])
+  for row in 0..<4 { #expect(!versions.contains(after[row])) }
+  #expect(Set(after).count == 5)
 }
 
 @Test func gridScrollByTheWholeRegionOrMoreMovesNothing() throws {

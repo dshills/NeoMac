@@ -6,16 +6,20 @@ import NvimUI
 import Testing
 
 // How long a scroll frame takes to draw, without a window. PERF-6 is about sustained
-// scrolling. Measured in a release build on an M4 Pro:
+// scrolling. Measured in a release build on an M4 Pro, at the median:
 //
-// - frames drawn back to back: about 0.6 ms at the median;
-// - a frame every 1/60 s with the thread asleep in between, as the app draws them:
-//   about 2.9 ms at the median and 4.2 ms at the 95th percentile, which is what a
-//   scroll frame takes in the running app (docs/perf-results.md).
+// |                                             | every moved row built | moved rows kept |
+// | frames drawn back to back                   | 0.6 to 0.8 ms         | 0.12 to 0.2 ms  |
+// | a frame every 1/60 s, asleep in between     | 2.9 ms (p95 4.2)      | 1.1 to 1.3 ms (p95 1.9 to 2.4) |
 //
-// The work is the same; the processor has slowed down in the pause. Waiting in a busy
-// loop instead of sleeping gives 0.6 ms again, and the thread's quality of service
-// makes no difference. Of the 2.9 ms, 2.4 ms is building the 59 rows that moved.
+// The second line is how the app draws, and its first figure is what a scroll frame
+// took in the running app (docs/perf-results.md). The work is the same in both lines;
+// the processor has slowed down in the pause. Waiting in a busy loop instead of
+// sleeping gives the first line's figure again, and the thread's quality of service
+// makes no difference. Of the 2.9 ms, 2.4 ms was building the 59 rows that moved, which
+// is why they are now kept (plan decision D21). With the animation off the paced frame
+// takes 0.8 ms: the animation draws the region a second time, and builds the one or two
+// rows that scrolled out of view on every one of its frames.
 
 /// Line n of the specification's reference file: n in six digits, a space, 73 x's, and
 /// blanks to the window's width.
@@ -100,12 +104,12 @@ struct ScrollPerfTests {
         + (paced ? "a frame every 1/60 s" : "frames back to back") + "): "
         + String(format: "median %.2f ms, p95 %.2f ms", median, p95)
         + ", rows rebuilt per frame: \(rows)")
-    // Every row that moved is built again (59 of them). This guards the figures: back
-    // to back a scroll frame is to stay far inside a refresh interval, and paced as in
-    // the app it is to fit a 120 Hz interval (8.33 ms) with room to spare.
-    #expect(rows <= 60)
+    // Only the new last line and the ruler are built; the 57 rows that moved are kept.
+    // The time limits guard the figures above with room for a busier machine: paced as
+    // in the app, a scroll frame is to fit half a 120 Hz interval (8.33 ms).
+    #expect(rows == 2)
     #if !DEBUG
-      let limit = paced ? 6.0 : 3.0
+      let limit = paced ? 4.0 : 1.0
       #expect(p95 < limit, "a scroll frame took \(p95) ms to draw at the 95th percentile")
     #endif
   }
