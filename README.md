@@ -387,24 +387,28 @@ The whole account, including what was tried and rejected, is in
 ## How it works
 
 ```mermaid
-flowchart LR
-  nvim["nvim --embed<br/>or a running server"]
+flowchart TB
+  nvim["Neovim<br/>spawned with --embed, or a running server"]
 
   subgraph reader["Reader thread, one per connection"]
+    direction LR
     decode["MessagePack decoder"] --> rpc["RPC session"] --> model["Grid model"]
   end
 
   subgraph main["Main thread"]
-    events["Event queue<br/>title, mode, bell, options"]
+    direction LR
     renderer["Renderer<br/>Metal, Core Text glyph atlas"]
+    events["Event queue<br/>title, mode, bell, options"]
     input["Key and mouse translation,<br/>input method client"]
   end
 
-  nvim -- "bytes: stdio, Unix socket or TCP" --> decode
-  model -- "snapshot at each flush,<br/>latest wins" --> renderer
+  screen["Window"]
+
+  nvim -- "bytes over stdio, a Unix socket or TCP" --> decode
+  model -- "snapshot at each flush, latest wins" --> renderer
   model -- "in order, never dropped" --> events
-  renderer --> screen["Window"]
-  input -- "nvim_input, written in order<br/>without waiting for replies" --> nvim
+  renderer --> screen
+  input -- "nvim_input, in order, not waiting for replies" --> nvim
 ```
 
 - **One reader thread per connection** does blocking reads on a file descriptor,
