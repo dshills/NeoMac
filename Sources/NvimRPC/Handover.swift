@@ -18,11 +18,17 @@ public struct HandoverTracker: Sendable, Equatable {
   }
 
   public private(set) var endpoint: Endpoint
+  /// The directory a relative socket path in a `restart` or `connect` event is relative
+  /// to (SPEC.md PROC-7): where the window's spawned server was started, or the home
+  /// directory for a window opened on a server that was already running. Neovim's own
+  /// terminal UI resolves such a path against the directory it was started in.
+  public let relativeBase: String
   private var announcement: Announcement?
   private var lastSerial = 0
 
-  public init(endpoint: Endpoint) {
+  public init(endpoint: Endpoint, relativeTo relativeBase: String = NSHomeDirectory()) {
     self.endpoint = endpoint
+    self.relativeBase = relativeBase
   }
 
   /// The address a `restart` event announced, while that restart may still happen.
@@ -58,7 +64,7 @@ public struct HandoverTracker: Sendable, Equatable {
   public mutating func channelClosedByServer() -> Close {
     if let announcement {
       self.announcement = nil
-      let address = parseAddress(announcement.address).normalized()
+      let address = parseAddress(announcement.address).normalized(relativeTo: relativeBase)
       endpoint = endpoint.afterRestart(to: address)
       return .restart(to: address)
     }
@@ -72,7 +78,7 @@ public struct HandoverTracker: Sendable, Equatable {
   /// A `connect` event: the endpoint becomes the other server, which is not owned.
   public mutating func connectRequested(address: String) -> ServerAddress {
     announcement = nil
-    let address = parseAddress(address).normalized()
+    let address = parseAddress(address).normalized(relativeTo: relativeBase)
     endpoint = endpoint.afterConnect(to: address)
     return address
   }

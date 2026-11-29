@@ -530,6 +530,18 @@ final class EditorView: NSView {
     }
   }
 
+  /// The window is leaving its server for another (SPEC.md PROC-1). What the old server
+  /// said about the mode and the mouse does not hold for the new one, which says its own
+  /// when it attaches; a press, a scroll or a composition in progress was for the old
+  /// server and is dropped. The picture stays until the new server's first flush.
+  func resetForNewServer() {
+    modeName = "normal"
+    mouseEnabled = false
+    mouse = MouseTracker()
+    scrollAccumulator.reset()
+    discardMarkedText()
+  }
+
   /// Drops the text being composed, if any, without sending it: the mode no longer takes
   /// it (IME-6), or the window is leaving its server (PROC-1).
   func discardMarkedText() {

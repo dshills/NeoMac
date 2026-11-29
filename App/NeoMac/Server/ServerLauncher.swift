@@ -8,6 +8,8 @@ enum ServerLauncher {
     let transport: FDTransport
     let child: ChildProcess
     let command: ServerCommand
+    /// The directory the server was started in.
+    let workingDirectory: String
   }
 
   /// The Neovim inside the app bundle (SPEC.md BUND-1).
@@ -28,10 +30,12 @@ enum ServerLauncher {
     // The environment is passed through as it is; in particular NVIM_APPNAME is neither
     // set nor changed (SPEC.md PLAT-7). Until the login environment is captured in a
     // later phase, the app's own environment is used.
+    let directory = workingDirectory ?? NSHomeDirectory()
     let (transport, child) = try spawn(
       executable: command.executable, arguments: command.arguments,
       environment: environment ?? ProcessInfo.processInfo.environment,
-      cwd: workingDirectory ?? NSHomeDirectory())
-    return Server(transport: transport, child: child, command: command)
+      cwd: directory)
+    return Server(
+      transport: transport, child: child, command: command, workingDirectory: directory)
   }
 }

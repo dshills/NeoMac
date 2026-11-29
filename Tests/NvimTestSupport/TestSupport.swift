@@ -45,6 +45,10 @@ public final class InMemoryTransport: Transport, @unchecked Sendable {
   private var writes = 0
   private var writtenDecoder = StreamDecoder()
   private var responder: (@Sendable (MsgPackValue) -> [MsgPackValue])?
+  private var writesFail = false
+
+  /// What a write throws once `failWrites` has been called.
+  public struct WriteFailed: Error {}
 
   public init() {}
 
@@ -64,6 +68,7 @@ public final class InMemoryTransport: Transport, @unchecked Sendable {
     condition.lock()
     defer { condition.unlock() }
     guard !closedFlag else { throw TransportError.closed }
+    guard !writesFail else { throw WriteFailed() }
     written.append(contentsOf: bytes)
     writes += 1
     guard let responder else { return }
@@ -85,6 +90,13 @@ public final class InMemoryTransport: Transport, @unchecked Sendable {
   }
 
   // MARK: The test's side
+
+  /// Makes every later write fail, as a broken pipe would, while reads go on waiting.
+  public func failWrites() {
+    condition.lock()
+    writesFail = true
+    condition.unlock()
+  }
 
   /// Makes the transport answer what the session writes. Set it before the session starts.
   public func respond(_ responder: @escaping @Sendable (MsgPackValue) -> [MsgPackValue]) {

@@ -118,13 +118,16 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       child = server.child
       command = server.command
       initialTransport = server.transport
-      tracker = HandoverTracker(endpoint: .spawned)
+      tracker = HandoverTracker(endpoint: .spawned, relativeTo: server.workingDirectory)
       serverIsFresh = true
     case .external(let transport, let address):
       child = nil
       command = nil
       initialTransport = transport
-      tracker = HandoverTracker(endpoint: .external(address.normalized()))
+      // Nothing was started for this window, so a relative address it is sent to later
+      // is taken from the home directory, as the one it was opened with was (PROC-7).
+      tracker = HandoverTracker(
+        endpoint: .external(address.normalized()), relativeTo: NSHomeDirectory())
       serverIsFresh = false
     }
     self.settings = settings
@@ -521,9 +524,10 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     session?.events.shutDown()
     session?.close()
     session = nil
-    // Text being composed was for the old server; nothing is typed into the new one
-    // that was not typed at it (SPEC.md PROC-1).
-    view.discardMarkedText()
+    // Nothing of the old server's goes with the window to the new one: not the mode,
+    // not whether the mouse is on, not a press or a composition in progress
+    // (SPEC.md PROC-1).
+    view.resetForNewServer()
     // Whatever the old session has still queued is not for the window any more.
     generation += 1
     // The old server's process is not NeoMac's business any more: it is not signalled,

@@ -309,3 +309,21 @@ func aSecondMultigridUIOnAServerIsSentItsWindows(prepared: Bool) async throws {
   second.close()
   #expect(server.isRunning)
 }
+
+// PROC-7: Neovim sends the address of `:connect` as it was written and leaves a relative
+// socket path for the UI to resolve, which is why NeoMac has a rule for it.
+@Test(.timeLimit(.minutes(1)))
+func theConnectEventCarriesARelativeAddressAsItWasWritten() async throws {
+  let nvim = try await AttachedNvim.start()
+  nvim.session.rpc.send("nvim_command", [.string("connect neomac-test-relative.sock")])
+  let address = try #require(
+    await EventReader(nvim.session).next { event -> String? in
+      if case .connect(let address) = event { return address }
+      return nil
+    }, "no connect event arrived")
+  #expect(address == "neomac-test-relative.sock")
+  // The server carries on after a `connect`; nothing is attached to it to ask it to quit.
+  nvim.session.close()
+  nvim.child.forceKill()
+  #expect(await nvim.child.waitForExit() == .signaled(signal: SIGKILL))
+}

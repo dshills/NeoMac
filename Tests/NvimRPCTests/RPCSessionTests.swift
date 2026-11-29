@@ -159,6 +159,24 @@ private struct Harness {
   }
 }
 
+@Test func aWriteThatFailsEndsTheSessionAsTheServerClosingTheChannelDoes() async throws {
+  // RPC-4: the message is not sent again, the connection is closed, and the channel
+  // counts as closed by the server.
+  let harness = Harness()
+  harness.session.start()
+  let result = Task { [session = harness.session] in try await session.request("pending") }
+  _ = try await harness.id(for: "pending")
+  let writtenBefore = harness.transport.writeCount
+
+  harness.transport.failWrites()
+  harness.session.send("nvim_input", ["x"])
+  #expect(await harness.closed())
+  #expect(harness.closeReasons.value == [.eof])
+  #expect(harness.transport.isClosed)
+  #expect(harness.transport.writeCount == writtenBefore)
+  await #expect(throws: RPCSessionError.closed(.eof)) { try await result.value }
+}
+
 @Test(arguments: [
   MsgPackValue.int(5),  // not an array
   [],  // too short

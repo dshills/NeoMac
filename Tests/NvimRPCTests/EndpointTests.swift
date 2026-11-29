@@ -248,6 +248,34 @@ private func openDescriptorCount() -> Int {
   #expect(tracker.channelClosedByServer() == .externalEnded)
 }
 
+@Test func aRelativeAddressInAHandoverIsTakenFromWhereTheServerWasStarted() {
+  // PROC-7: as Neovim's own terminal UI takes it from the directory it was started in.
+  var spawned = HandoverTracker(endpoint: .spawned, relativeTo: "/tmp/neomac-test-project")
+  let expected = ServerAddress.unix(path: "/tmp/neomac-test-project/other.sock").normalized()
+  #expect(spawned.connectRequested(address: "other.sock") == expected)
+  #expect(spawned.endpoint == Endpoint(connection: .address(expected), owned: false))
+
+  var restarting = HandoverTracker(endpoint: .spawned, relativeTo: "/tmp/neomac-test-project")
+  _ = restarting.restartAnnounced(address: "sub/new.sock")
+  let restarted = ServerAddress.unix(path: "/tmp/neomac-test-project/sub/new.sock").normalized()
+  #expect(restarting.channelClosedByServer() == .restart(to: restarted))
+
+  // An absolute path and a TCP address are what they say, whatever the directory.
+  #expect(
+    spawned.connectRequested(address: "/tmp/neomac-test-abs.sock")
+      == ServerAddress.unix(path: "/tmp/neomac-test-abs.sock").normalized())
+  #expect(
+    spawned.connectRequested(address: "Example.org:6666")
+      == .tcp(host: "example.org", port: 6666))
+
+  // A window opened on a server that was already running: the home directory.
+  let address = ServerAddress.unix(path: "/tmp/neomac-test-external.sock").normalized()
+  var external = HandoverTracker(endpoint: .external(address))
+  #expect(
+    external.connectRequested(address: "other.sock")
+      == ServerAddress.unix(path: NSHomeDirectory() + "/other.sock").normalized())
+}
+
 @Test func aRestartTheServerDidNotGoThroughWithIsForgotten() {
   var tracker = HandoverTracker(endpoint: .spawned)
   let first = tracker.restartAnnounced(address: "/tmp/first.sock")

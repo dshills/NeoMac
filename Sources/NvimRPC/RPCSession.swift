@@ -357,7 +357,12 @@ public final class RPCSession: Sendable {
       } catch TransportError.closed {
         // The session is ending; whoever was waiting is told by `finish`.
       } catch {
+        // A message that could not be written is never sent again (SPEC.md RPC-4,
+        // KEY-10). The connection is of no more use: closing it ends the read in
+        // progress, and the session finishes as it does when the server closes the
+        // channel.
         log("RPC write failed: \(error)")
+        transport.close()
       }
     }
   }
