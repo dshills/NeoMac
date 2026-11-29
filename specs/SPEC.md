@@ -371,7 +371,7 @@ These do not block planning. Each has a default that this specification assumes;
 |---|---|---|---|
 | 1 | Product name | NeoMac (working title) | All user-visible names, CLI name, `g:neomac*` |
 | 2 | Bundle identifier | `com.dshills.neomac` | Signing, user defaults domain, Application Support path |
-| 3 | NeoMac's own license and whether the source is public | Undecided; no requirement depends on it | LIC section, distribution |
+| 3 | NeoMac's own license and whether the source is public | Decided 2026-11-29: Apache License 2.0, the license Neovim itself uses, and the source is public (`LICENSE`, `NOTICE`). No requirement depends on it | LIC section, distribution |
 | 4 | Bundle Neovim versus require a system install | Bundle, with override (BUND-1, BUND-3) | Section 16, release cadence |
 | 5 | Minimum macOS | 15.0 | PLAT-1 |
 | 6 | Scroll animation on by default | On, 80 ms | REND-14, SET-1 |

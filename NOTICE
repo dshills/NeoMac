@@ -1,0 +1,13 @@
+NeoMac
+Copyright 2026 Davin Hills
+
+NeoMac's own source code is licensed under the Apache License, Version 2.0
+(see LICENSE).
+
+A built NeoMac.app contains an unmodified official Neovim release and the
+components that release is built from. Each stays under its own license. Their
+texts are in App/NeoMac/Resources/Licenses, with where each came from in
+MANIFEST.txt there, and the app shows them in its Acknowledgements window.
+
+The test suite uses the Fira Code font (Tests/Fixtures/Fonts), which is under
+the SIL Open Font License 1.1 (OFL.txt beside it).
