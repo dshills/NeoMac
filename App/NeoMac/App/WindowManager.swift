@@ -76,7 +76,10 @@ final class WindowManager {
   ///
   /// A window that is not from the command-line tool waits here for the login shell's
   /// environment, which has its own time limit (SPEC.md ENV-2).
-  func open(_ request: WindowRequest) async -> OpenOutcome {
+  ///
+  /// - Parameter refused: told why no window will be opened, before the alert that tells
+  ///   the user (see `Refusal`).
+  func open(_ request: WindowRequest, refused: Refusal? = nil) async -> OpenOutcome {
     let environment = await loginEnvironment.environment(for: request.origin)
     let server: ServerLauncher.Server
     do {
@@ -87,19 +90,20 @@ final class WindowManager {
     } catch ServerCommand.Failure.notExecutable(let path) {
       // SPEC.md BUND-3: name the path; never fall back to the bundled binary.
       return .failed(
-        alert(
+        refuse(
           "Neovim cannot be started",
           "\(path) does not exist or is not an executable file. "
-            + "Check the Neovim binary setting."))
+            + "Check the Neovim binary setting.", telling: refused))
     } catch let failure as POSIXFailure {
       // SPEC.md PROC-15: the binary and the system's error text.
       let path = settings.nvimPath.isEmpty ? ServerLauncher.bundledNvimPath : settings.nvimPath
-      return .failed(alert("Neovim cannot be started", "\(path): \(failure.message)"))
+      return .failed(
+        refuse("Neovim cannot be started", "\(path): \(failure.message)", telling: refused))
     } catch {
-      return .failed(alert("Neovim cannot be started", "\(error)"))
+      return .failed(refuse("Neovim cannot be started", "\(error)", telling: refused))
     }
 
-    let outcome = makeWindow(.spawned(server)) {
+    let outcome = makeWindow(.spawned(server), refused: refused) {
       server.transport.close()
       server.child.terminate()
     }
@@ -109,11 +113,13 @@ final class WindowManager {
 
   /// Creates the window for a server and starts attaching to it.
   private func makeWindow(
-    _ origin: EditorWindowController.Origin, onFailure cleanUp: () -> Void
+    _ origin: EditorWindowController.Origin, refused: Refusal?, onFailure cleanUp: () -> Void
   ) -> OpenOutcome {
     guard let device = MTLCreateSystemDefaultDevice() else {
       cleanUp()
-      return .failed(alert("NeoMac cannot draw on this Mac", "No Metal device is available."))
+      return .failed(
+        refuse(
+          "NeoMac cannot draw on this Mac", "No Metal device is available.", telling: refused))
     }
     do {
       let controller = try EditorWindowController(
@@ -138,7 +144,8 @@ final class WindowManager {
       return .opened(controller)
     } catch {
       cleanUp()
-      return .failed(alert("The editor window could not be created", "\(error)"))
+      return .failed(
+        refuse("The editor window could not be created", "\(error)", telling: refused))
     }
   }
 
@@ -190,11 +197,14 @@ final class WindowManager {
   /// A failure to connect is reported in an alert with the address and the system's
   /// error text, and leaves no window. An address another window is on is not attached to
   /// again: an alert says so and that window comes to the front (PROC-17).
+  ///
+  /// - Parameter refused: told why no window will be opened, before the alert that tells
+  ///   the user (see `Refusal`).
   @discardableResult
-  func openExternal(address text: String) async -> ExternalOpen {
+  func openExternal(address text: String, refused: Refusal? = nil) async -> ExternalOpen {
     let address = parseAddress(text).normalized()
     if let existing = controller(attachedTo: address) {
-      return alreadyOpen(address, in: existing)
+      return alreadyOpen(address, in: existing, refused: refused)
     }
     let transport: FDTransport
     do {
@@ -202,17 +212,18 @@ final class WindowManager {
       transport = try await connect(to: address, timeout: .seconds(5))
     } catch {
       return .failed(
-        alert(
+        refuse(
           "NeoMac could not connect to Neovim",
-          "\(address.text): \(ConnectError.text(for: error))"))
+          "\(address.text): \(ConnectError.text(for: error))", telling: refused))
     }
     // Another request for the same address may have got there while this one connected.
     if let existing = controller(attachedTo: address) {
       transport.close()
-      return alreadyOpen(address, in: existing)
+      return alreadyOpen(address, in: existing, refused: refused)
     }
     switch makeWindow(
-      .external(transport: transport, address: address), onFailure: { transport.close() })
+      .external(transport: transport, address: address), refused: refused,
+      onFailure: { transport.close() })
     {
     case .opened(let controller): return .opened(controller)
     case .failed(let message): return .failed(message)
@@ -220,14 +231,14 @@ final class WindowManager {
   }
 
   private func alreadyOpen(
-    _ address: ServerAddress, in controller: EditorWindowController
+    _ address: ServerAddress, in controller: EditorWindowController, refused: Refusal?
   ) -> ExternalOpen {
     controller.window.makeKeyAndOrderFront(nil)
     NSApp.activate()
-    let message = alert(
+    let message = refuse(
       "This Neovim server is already open in another window",
       "NeoMac is already attached to \(address.text). That window is now in front.",
-      style: .informational)
+      style: .informational, telling: refused)
     return .alreadyOpen(controller, message)
   }
 
@@ -265,12 +276,32 @@ final class WindowManager {
   /// Alerts are skipped in a self-test, which has no one to dismiss them, and recorded.
   private(set) var alertsShown: [String] = []
 
+  /// Told why no window will be opened, in the words of the alert that is about to say
+  /// so. It is called before that alert is shown: an alert waits for the user, and the
+  /// command-line tool's reply must not (SPEC.md CLI-10).
+  typealias Refusal = (String) -> Void
+
+  /// Tells whoever asked for a window why there will be none, then tells the user with
+  /// an alert. Returns what both were told.
+  private func refuse(
+    _ message: String, _ detail: String, style: NSAlert.Style = .critical,
+    telling refused: Refusal?
+  ) -> String {
+    refused?(Self.alertText(message, detail))
+    return alert(message, detail, style: style)
+  }
+
+  /// An alert's two parts as one line.
+  private static func alertText(_ message: String, _ detail: String) -> String {
+    "\(message): \(detail)"
+  }
+
   /// Shows an alert and returns what it said, as one line.
   @discardableResult
   func alert(
     _ message: String, _ detail: String, style: NSAlert.Style = .critical
   ) -> String {
-    let text = "\(message): \(detail)"
+    let text = Self.alertText(message, detail)
     alertsShown.append(text)
     guard showsAlerts else { return text }
     let alert = NSAlert()

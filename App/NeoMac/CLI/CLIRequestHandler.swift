@@ -51,7 +51,13 @@ final class CLIRequestHandler {
   private static func handle(
     _ request: CLIRequest, _ connection: CLIConnection, windows: WindowManager
   ) async {
+    // A request is refused once. The window manager says why before it shows its alert,
+    // so the tool has its answer while the alert is still on the screen (CLI-10); the
+    // outcome it returns afterwards carries the same words.
+    var replied = false
     func reject(_ message: String) {
+      guard !replied else { return }
+      replied = true
       connection.send(.rejected(protocolVersion: cliProtocolVersion, message: message))
       connection.close()
     }
@@ -63,9 +69,12 @@ final class CLIRequestHandler {
       let outcome = await windows.open(
         WindowRequest(
           files: request.files, nvimArguments: request.nvimArguments,
-          workingDirectory: request.cwd, origin: .commandLine(environment: request.env)))
+          workingDirectory: request.cwd, origin: .commandLine(environment: request.env)),
+        refused: { reject($0) })
       switch outcome {
       case .failed(let message):
+        // Already answered through `refused`. This is for a failure that did not go
+        // through it, so that no request is ever left without a reply.
         reject(message)
       case .opened(let controller):
         connection.send(.accepted)
@@ -82,11 +91,14 @@ final class CLIRequestHandler {
       }
 
     case .connect:
-      switch await windows.openExternal(address: request.server) {
+      // A connection that fails, or an address another window is on, leaves no window:
+      // the user gets the alert and the tool the same words (CLI-7).
+      switch await windows.openExternal(address: request.server, refused: { reject($0) }) {
       case .opened:
         connection.send(.accepted)
         connection.close()
       case .alreadyOpen(_, let message), .failed(let message):
+        // As above: already answered, unless a failure did not go through `refused`.
         reject(message)
       }
     }

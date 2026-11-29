@@ -86,15 +86,22 @@
       check("connect: typing reaches it", rowText(attached, row: 0) == "on the external server")
 
       // The same address again, written differently: refused, and that window is found.
+      // Whoever asked is told why before the alert goes up, in the alert's words: that
+      // is what the command-line tool is sent (CLI-7, CLI-10).
       let alertsBefore = windows.alertsShown.count
+      var toldDuplicate: (text: String, alerts: Int)?
       let again = await windows.openExternal(
-        address: "/tmp/../tmp/neomac-self-test-\(getpid()).sock")
+        address: "/tmp/../tmp/neomac-self-test-\(getpid()).sock",
+        refused: { toldDuplicate = ($0, windows.alertsShown.count) })
       if case .alreadyOpen(let found, _) = again {
         check("duplicate: the window already on the server is found", found === attached)
       } else {
         check("duplicate: refused", false)
       }
       check("duplicate: an alert was raised", windows.alertsShown.count == alertsBefore + 1)
+      check(
+        "duplicate: the caller is told before the alert, in its words",
+        toldDuplicate?.alerts == alertsBefore && toldDuplicate?.text == windows.alertsShown.last)
       report.append("duplicate alert: \(windows.alertsShown.last ?? "")")
 
       // `:connect` to that address from the other window: refused with the failure sheet.
@@ -110,13 +117,19 @@
 
       // An address nothing listens on: an alert with the address and the system's words.
       let missing = "/tmp/neomac-self-test-nothing-\(getpid()).sock"
-      let failed = await windows.openExternal(address: missing)
+      let alertsBeforeFailure = windows.alertsShown.count
+      var toldFailure: (text: String, alerts: Int)?
+      let failed = await windows.openExternal(
+        address: missing, refused: { toldFailure = ($0, windows.alertsShown.count) })
       if case .failed = failed {
         let text = windows.alertsShown.last ?? ""
         report.append("connect failure alert: \(text)")
         check(
           "connect failure: the alert names the address and the error",
           text.contains("neomac-self-test-nothing") && text.contains("No such file or directory"))
+        check(
+          "connect failure: the caller is told before the alert, in its words",
+          toldFailure?.alerts == alertsBeforeFailure && toldFailure?.text == text)
       } else {
         check("connect failure: no window", false)
       }
