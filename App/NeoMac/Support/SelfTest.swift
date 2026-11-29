@@ -216,11 +216,18 @@
           charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 0x08)
         {
           let sentBeforeChord = view.keysSent
+          // Whether the app is in front, and the window key, before and after: a run
+          // started while another app is in use may never be given the keyboard, and
+          // that must be told apart from the chord taking it away.
+          let focusBefore = (NSApp.isActive, view.window?.isKeyWindow == true)
           let claimed = view.performKeyEquivalent(with: chord)
           report.append(
             "Command-C with Copy disabled: consumed \(claimed), inputs sent "
               + "\(view.keysSent - sentBeforeChord), view has the keyboard "
               + "\(view.window?.firstResponder === view)")
+          report.append(
+            "focus around Command-C: app active \(focusBefore.0) -> \(NSApp.isActive), "
+              + "window key \(focusBefore.1) -> \(view.window?.isKeyWindow == true)")
         }
 
         // A click: left button down and up over row 0, column 6 of the screen. With the
