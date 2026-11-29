@@ -34,7 +34,11 @@ final class EditorView: NSView {
 
   /// The current mode's name, for key translation. Changed through `modeChanged(to:)`.
   private(set) var modeName = "normal"
-  var keyConfig = KeyConfig()
+  var keyConfig = KeyConfig() {
+    // "Use input method in" may have become "Text-entry modes only" with text being
+    // composed outside those modes (SPEC.md IME-6).
+    didSet { discardMarkedTextIfModeForbidsIt() }
+  }
 
   /// The text an input method is composing, if any (SPEC.md IME-2).
   var marked = MarkedTextState()
@@ -513,14 +517,26 @@ final class EditorView: NSView {
   /// that is not a text-entry mode is seen even when another change follows at once.
   func modeChanged(to mode: String) {
     modeName = mode
+    discardMarkedTextIfModeForbidsIt()
+  }
+
+  /// Drops marked text that the mode and the "Use input method in" setting do not allow
+  /// together (SPEC.md IME-6).
+  private func discardMarkedTextIfModeForbidsIt() {
     if marked.isDiscarded(
-      byChangeTo: mode, inputMethodInAllModes: keyConfig.inputMethodInAllModes)
+      byChangeTo: modeName, inputMethodInAllModes: keyConfig.inputMethodInAllModes)
     {
-      // The marked text is dropped, not sent (SPEC.md IME-6).
-      inputContext?.discardMarkedText()
-      marked.clear()
-      markedTextChanged()
+      discardMarkedText()
     }
+  }
+
+  /// Drops the text being composed, if any, without sending it: the mode no longer takes
+  /// it (IME-6), or the window is leaving its server (PROC-1).
+  func discardMarkedText() {
+    guard marked.hasMarkedText else { return }
+    inputContext?.discardMarkedText()
+    marked.clear()
+    markedTextChanged()
   }
 
   /// Shows the marked text as it now is.

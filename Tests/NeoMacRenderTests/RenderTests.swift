@@ -604,6 +604,25 @@ struct CursorRenderTests {
     #expect(count(image, stage, col: 1, row: 0, black) == 0)
   }
 
+  @Test func aCursorHighlightNothingHasDefinedCountsAsNone() throws {
+    // RPC-9: an attr_id with no hl_attr_define is treated as 0, the default colours
+    // swapped. Taken as a plain highlight it would be white on white here, and unseen.
+    let stage = try Stage(columns: 4, rows: 2)
+    var undefined = try model(mode: ["cursor_shape": "block", "attr_id": 9])
+    var none = try model(mode: ["cursor_shape": "block", "attr_id": 0])
+    let image = try stage.render(try undefined.snapshot())
+    #expect(image[stage.x(1).lowerBound, 0] == black)
+    #expect(count(image, stage, col: 1, row: 0, white) > 0)
+    let expected = try Stage(columns: 4, rows: 2).render(try none.snapshot())
+    #expect(image == expected)
+
+    // Once it is defined, it is used (GRID-7).
+    try undefined.define(9, ["foreground": 0xff0000, "background": 0x00ff00])
+    try undefined.redraw(["flush", []])
+    let defined = try stage.render(try undefined.snapshot())
+    #expect(defined[stage.x(1).lowerBound, 0] == Pixel(rgb: 0x00ff00))
+  }
+
   @Test func aVerticalCursorCoversItsPercentageOfTheCellsWidth() throws {
     let stage = try Stage(columns: 4, rows: 2)
     var model = try model(mode: ["cursor_shape": "vertical", "cell_percentage": 25, "attr_id": 5])

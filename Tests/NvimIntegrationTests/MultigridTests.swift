@@ -164,3 +164,50 @@ func withMultigridOffThereIsOneGridAndNoWindowEvents() async throws {
   #expect(result.frame.scrollback.isEmpty)
   #expect(await nvim.quit() == .exited(code: 0))
 }
+
+// MOUSE-3: a press whose grid goes before the button is released. The release is still
+// sent, to the grid of the press at row 0, column 0. Neovim must take it without an
+// error, and the mouse must go on working afterwards.
+@Test(.timeLimit(.minutes(1)))
+func aReleaseSentToAGridThatHasGoneIsTakenAndTheMouseStillWorks() async throws {
+  let nvim = try await AttachedNvim.start(multigrid: true)
+  let lines = MsgPackValue.array((1...40).map { .string("line \($0) of the buffer") })
+  try await nvim.request("nvim_buf_set_lines", [0, 0, -1, false, lines])
+  try await nvim.command("set mouse=a")
+  let open = """
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "FLOAT", "second line" })
+    return vim.api.nvim_open_win(buf, false, {
+      relative = "editor", row = 3, col = 30, width = 24, height = 2,
+    })
+    """
+  let float = try await nvim.request("nvim_exec_lua", [.string(open), []])
+  var result = try await ScreenCompare.expectMatch(nvim, "a float")
+  let floatGrid = try #require(
+    result.frame.layouts.first { $0.value.kind == .float && !$0.value.isHidden }?.key)
+  let windowGrid = try #require(
+    result.frame.layouts.first { $0.value.kind == .window && !$0.value.isHidden }?.key)
+
+  // Press in the float, then the float is closed with the button still down.
+  try await nvim.request(
+    "nvim_input_mouse", ["left", "press", "", .int(Int64(floatGrid)), 0, 0])
+  try await nvim.request("nvim_win_close", [float, true])
+  result = try await ScreenCompare.expectMatch(nvim, "the float closed")
+  #expect(result.frame.grid(floatGrid) == nil)
+
+  // The release, as NeoMac sends it: the grid of the press, row 0, column 0.
+  try await nvim.request(
+    "nvim_input_mouse", ["left", "release", "", .int(Int64(floatGrid)), 0, 0])
+  try await ScreenCompare.expectMatch(nvim, "after the release")
+
+  // A click in the window that is left moves the cursor to that cell.
+  try await nvim.request(
+    "nvim_input_mouse", ["left", "press", "", .int(Int64(windowGrid)), 5, 3])
+  try await nvim.request(
+    "nvim_input_mouse", ["left", "release", "", .int(Int64(windowGrid)), 5, 3])
+  let cursor = try await nvim.request("nvim_win_get_cursor", [0])
+  #expect(cursor == [6, 3])
+  let mode = try await nvim.request("nvim_get_mode", [])
+  #expect(mode["mode"] == "n")
+  #expect(await nvim.quit() == .exited(code: 0))
+}

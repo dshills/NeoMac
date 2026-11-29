@@ -725,12 +725,14 @@ public final class GridRenderer {
     var layer = PreparedGrid(
       offset: SIMD2(Float(layout?.col ?? 0) * cellWidth, Float(layout?.row ?? 0) * cellHeight))
 
-    // The cursor's colours: a highlight id, or with id 0 the default colours swapped.
+    // The cursor's colours: a highlight id, or with id 0 the default colours swapped. An
+    // id nothing has defined counts as 0 (SPEC.md RPC-9): taken as a plain highlight it
+    // would paint the cursor in the background colour, where it could not be seen.
     let mode = snapshot.cursorStyleEnabled ? snapshot.mode : nil
     let defaults = snapshot.defaultColors
     var cursorForeground = defaults.background
     var cursorBackground = defaults.foreground
-    if let id = mode?.attrID, id != 0 {
+    if let id = mode?.attrID, id != 0, snapshot.highlights.isDefined(id) {
       let attributes = snapshot.highlights[id]
       let foreground = attributes.foreground ?? defaults.foreground
       let background = attributes.background ?? defaults.background

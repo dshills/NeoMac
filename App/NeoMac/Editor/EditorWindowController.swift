@@ -521,6 +521,9 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     session?.events.shutDown()
     session?.close()
     session = nil
+    // Text being composed was for the old server; nothing is typed into the new one
+    // that was not typed at it (SPEC.md PROC-1).
+    view.discardMarkedText()
     // Whatever the old session has still queued is not for the window any more.
     generation += 1
     // The old server's process is not NeoMac's business any more: it is not signalled,
@@ -833,6 +836,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     state = .failed
     attachmentEnd = end
     cursor.stop()
+    view.discardMarkedText()
     // NeoMac closes the connection on an error (SPEC.md RPC-5, RPC-8).
     session?.close()
     tracker.detached()
