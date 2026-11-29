@@ -454,8 +454,8 @@ final class EditorView: NSView {
     handleKeyDown(event, arrived: arrived)
   }
 
-  /// Routes one key-down (SPEC.md KEY-2, KEY-8, IME-3). Every key-down that results in
-  /// input produces exactly one `nvim_input`, in the order the events arrived (KEY-10).
+  /// Routes one key-down (SPEC.md KEY-1, KEY-2, KEY-8, IME-3). Every key-down that results
+  /// in input produces exactly one `nvim_input`, in the order the events arrived (KEY-10).
   private func handleKeyDown(_ event: NSEvent, arrived: UInt64) {
     // The interval ends when the input has been written, on the write queue; or here, if
     // the key turns out to produce no input (a dead key, a step of a composition).
@@ -470,23 +470,15 @@ final class EditorView: NSView {
     onKeyDown?(arrived)
     let key = keyEvent(from: event)
 
-    // A Command chord is never offered to the input method, composing or not.
-    if key.modifiers.contains(.command) {
-      if case .send(let text) = KeyTranslator.translate(
-        key, config: keyConfig, mode: modeName, layout: layout)
-      {
-        send(text)
-      }
-      return
-    }
-    // While text is being composed, the input method sees every key first.
-    if marked.hasMarkedText {
-      offerToInputSystem(event)
-      return
-    }
-    switch KeyTranslator.translate(key, config: keyConfig, mode: modeName, layout: layout) {
+    // A Command chord goes to Neovim, composing or not, and leaves the composition alone;
+    // while text is being composed the input method sees every other key first.
+    switch KeyTranslator.route(
+      key, hasMarkedText: marked.hasMarkedText, config: keyConfig, mode: modeName,
+      layout: layout)
+    {
     case .send(let text): send(text)
-    case .textInput: offerToInputSystem(event)
+    case .inputMethod: offerToInputSystem(event)
+    case .drop: break
     }
   }
 

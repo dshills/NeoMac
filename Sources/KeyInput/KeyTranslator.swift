@@ -6,6 +6,16 @@ public enum KeyAction: Sendable, Equatable {
   case textInput
 }
 
+/// Where a key-down event goes.
+public enum KeyRoute: Sendable, Equatable {
+  /// To Neovim, as this text, with `nvim_input`.
+  case send(String)
+  /// To the macOS text input system, which may hand it back as text or as a command.
+  case inputMethod
+  /// Nowhere: a Command chord on a key that produces nothing to name it by.
+  case drop
+}
+
 /// Decides whether a key-down event goes straight to Neovim and, if so, in what notation
 /// (SPEC.md KEY-2 to KEY-5, KEY-7).
 public enum KeyTranslator {
@@ -27,6 +37,27 @@ public enum KeyTranslator {
     0x45: "kPlus", 0x4e: "kMinus", 0x43: "kMultiply", 0x4b: "kDivide", 0x41: "kPoint",
     0x51: "kEqual",
   ]
+
+  /// Routes a key-down event that no menu item has claimed (SPEC.md KEY-1, KEY-8, IME-3).
+  ///
+  /// A Command chord goes to Neovim and is never offered to the input method, whether or
+  /// not text is being composed; the composition is left as it is. While text is being
+  /// composed, every other key goes to the input method first, including those that
+  /// would otherwise be direct. With no composition, `translate` decides.
+  ///
+  /// - Parameter hasMarkedText: whether the input method has uncommitted text.
+  public static func route(
+    _ event: KeyEvent, hasMarkedText: Bool, config: KeyConfig = KeyConfig(), mode: String,
+    layout: any LayoutTranslator
+  ) -> KeyRoute {
+    let command = event.modifiers.contains(.command)
+    if hasMarkedText && !command { return .inputMethod }
+    switch translate(event, config: config, mode: mode, layout: layout) {
+    case .send(let text): return .send(text)
+    // A Command chord with nothing to name it by is not the input method's either.
+    case .textInput: return command ? .drop : .inputMethod
+    }
+  }
 
   /// - Parameters:
   ///   - mode: the current mode's name, from `mode_change`.
