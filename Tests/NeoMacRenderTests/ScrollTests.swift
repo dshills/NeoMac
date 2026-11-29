@@ -97,6 +97,59 @@ private func scrolled(_ deltas: Int..., from start: ScrollbackBuffer = Scrollbac
   #expect(reduced.offset(grid: 2, at: 2) == 1)
 }
 
+@Test func aChangeOfDurationLeavesARunningAnimationItsOwnLength() {
+  // An animation of 100 ms, a quarter of the way through.
+  var animator = ScrollAnimator(duration: 0.1)
+  animator.observe(grid: 2, scrollback: ScrollbackBuffer(), gridHeight: 10, now: 0)
+  animator.observe(grid: 2, scrollback: scrolled(4), gridHeight: 10, now: 1)
+  let before = animator.offset(grid: 2, at: 1.025)
+  #expect(before > 0 && before < 4)
+
+  // Made longer: the offset does not jump back, and it still ends at 100 ms.
+  animator.duration = 0.3
+  #expect(animator.offset(grid: 2, at: 1.025) == before)
+  #expect(animator.offset(grid: 2, at: 1.05) < before)
+  #expect(animator.offset(grid: 2, at: 1.11) == 0)
+
+  // The next scroll takes the new length.
+  animator.observe(grid: 2, scrollback: scrolled(4, 2), gridHeight: 10, now: 2)
+  #expect(animator.offset(grid: 2, at: 2) == 2)
+  #expect(animator.offset(grid: 2, at: 2.2) > 0)
+  #expect(animator.offset(grid: 2, at: 2.31) == 0)
+
+  // Made shorter during an animation: again it finishes as it began.
+  animator.observe(grid: 2, scrollback: scrolled(4, 2, 3), gridHeight: 10, now: 3)
+  animator.duration = 0.05
+  #expect(animator.offset(grid: 2, at: 3.1) > 0)
+  #expect(animator.offset(grid: 2, at: 3.31) == 0)
+}
+
+@Test func turningAnimationOffOrReducingMotionEndsARunningAnimationAtOnce() {
+  var off = ScrollAnimator(duration: 0.1)
+  off.observe(grid: 2, scrollback: ScrollbackBuffer(), gridHeight: 10, now: 0)
+  off.observe(grid: 2, scrollback: scrolled(4), gridHeight: 10, now: 1)
+  #expect(off.isAnimating(at: 1.02))
+  off.duration = 0
+  #expect(off.offset(grid: 2, at: 1.02) == 0)
+  #expect(!off.isAnimating(at: 1.02))
+  // Turning it back on does not bring the old animation back.
+  off.duration = 0.1
+  #expect(off.offset(grid: 2, at: 1.03) == 0)
+
+  var reduced = ScrollAnimator(duration: 0.1)
+  reduced.observe(grid: 2, scrollback: ScrollbackBuffer(), gridHeight: 10, now: 0)
+  reduced.observe(grid: 3, scrollback: ScrollbackBuffer(), gridHeight: 10, now: 0)
+  reduced.observe(grid: 2, scrollback: scrolled(4), gridHeight: 10, now: 1)
+  reduced.observe(grid: 3, scrollback: scrolled(-2), gridHeight: 10, now: 1)
+  #expect(reduced.isAnimating(at: 1.02))
+  reduced.reduceMotion = true
+  #expect(reduced.offset(grid: 2, at: 1.02) == 0)
+  #expect(reduced.offset(grid: 3, at: 1.02) == 0)
+  #expect(!reduced.isAnimating(at: 1.02))
+  reduced.reduceMotion = false
+  #expect(!reduced.isAnimating(at: 1.03))
+}
+
 @Test func brokenContinuityAndNewGridsShowTheirContentInPlace() {
   var animator = ScrollAnimator(duration: 0.08)
   // A grid first seen already scrolled: there is nothing to animate from.

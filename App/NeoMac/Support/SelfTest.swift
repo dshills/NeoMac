@@ -207,6 +207,22 @@
         report.append("inputs sent for 6 key-downs: \(view.keysSent - sentBefore)")
         await wait { view.modeName == "normal" }
 
+        // A Command chord whose menu item is disabled is consumed: the item does nothing
+        // and the chord is not sent to Neovim (KEY-8). Copy is disabled in normal mode.
+        if let chord = NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: .command,
+          timestamp: ProcessInfo.processInfo.systemUptime,
+          windowNumber: view.window?.windowNumber ?? 0, context: nil, characters: "c",
+          charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 0x08)
+        {
+          let sentBeforeChord = view.keysSent
+          let claimed = view.performKeyEquivalent(with: chord)
+          report.append(
+            "Command-C with Copy disabled: consumed \(claimed), inputs sent "
+              + "\(view.keysSent - sentBeforeChord), view has the keyboard "
+              + "\(view.window?.firstResponder === view)")
+        }
+
         // A click: left button down and up over row 0, column 6 of the screen. With the
         // mouse on, Neovim moves its cursor to that cell.
         await wait { view.mouseEnabled }
