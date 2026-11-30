@@ -1,4 +1,5 @@
 import AppKit
+import NvimRPC
 
 /// The sheet an editor window shows when its server failed (SPEC.md PROC-10): one line
 /// saying what happened, the exit code or signal when a process ended, and the end of the
@@ -15,7 +16,7 @@ enum FailureSheet {
     alert.informativeText = detail ?? ""
     alert.addButton(withTitle: "Close")
 
-    let output = String(decoding: standardError, as: UTF8.self)
+    let output = ChildProcess.stderrText(standardError)
     if !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 520, height: 160))
       scroll.hasVerticalScroller = true

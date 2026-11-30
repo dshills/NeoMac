@@ -309,3 +309,23 @@ private func socketPair() throws -> (FDTransport, Int32) {
   close(peer)
   #expect(try readAll(transport) == Array("ab".utf8))
 }
+
+// MARK: PROC-10: the kept bytes of standard error as text
+
+@Test func standardErrorIsShownAsUTF8WithACutCharacterAtTheStartDropped() {
+  #expect(ChildProcess.stderrText(Array("E5108: plain".utf8)) == "E5108: plain")
+  #expect(ChildProcess.stderrText([]) == "")
+  // "é" is c3 a9, "한" is ed 95 9c, "😀" is f0 9f 98 80: what the limit can leave of one.
+  #expect(ChildProcess.stderrText([0xa9] + Array(" rest".utf8)) == " rest")
+  #expect(ChildProcess.stderrText([0x95, 0x9c] + Array("글".utf8)) == "글")
+  #expect(ChildProcess.stderrText([0x9f, 0x98, 0x80] + Array("ok".utf8)) == "ok")
+  // Never more than three: a fourth continuation byte is not the end of any character.
+  #expect(ChildProcess.stderrText([0x80, 0x80, 0x80, 0x80, 0x41]) == "\u{FFFD}A")
+  // A whole character at the start is kept.
+  #expect(ChildProcess.stderrText(Array("é!".utf8)) == "é!")
+  // Bytes that are not UTF-8 elsewhere become U+FFFD and the rest is still shown.
+  #expect(ChildProcess.stderrText([0x41, 0xff, 0x42]) == "A\u{FFFD}B")
+  // A character cut at the very end, as when the process is killed mid-write.
+  #expect(ChildProcess.stderrText(Array("end ".utf8) + [0xed, 0x95]) == "end \u{FFFD}")
+  #expect(ChildProcess.stderrText(Array("line 1\nline 2\n".utf8)) == "line 1\nline 2\n")
+}

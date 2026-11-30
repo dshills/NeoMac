@@ -60,6 +60,16 @@ public final class ChildProcess: Sendable {
     state.inner.withLock { $0.stderrTail }
   }
 
+  /// The kept bytes of standard error as text for the failure sheet (SPEC.md PROC-10).
+  ///
+  /// The limit may have cut a character in two, so up to three continuation bytes at the
+  /// start, which can only be the end of one, are dropped. Everything else that is not
+  /// UTF-8 becomes U+FFFD and the rest is still shown.
+  public static func stderrText(_ bytes: [UInt8]) -> String {
+    let orphaned = bytes.prefix(3).prefix { $0 & 0xc0 == 0x80 }.count
+    return String(decoding: bytes.dropFirst(orphaned), as: UTF8.self)
+  }
+
   /// Returns when the child has ended and its standard error has been read to the end.
   public func waitForExit() async -> ExitStatus {
     await withCheckedContinuation { continuation in

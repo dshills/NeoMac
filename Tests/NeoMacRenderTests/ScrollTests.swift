@@ -418,6 +418,36 @@ struct ScrollRenderTests {
     #expect(eachImage == (try Stage(columns: 12, rows: 8).render(initial)))
   }
 
+  @Test func aResizeOfItsGridOrNewMarginsEndARunningAnimationAtOnce() throws {
+    // REND-14: the rows kept from before the scroll no longer line up with the grid.
+    for change in ["resize", "margins", "same size"] {
+      let scene = try Scene()
+      let (stage, setTime) = try stage(duration: 1)
+      setTime(1)
+      _ = try stage.render(try scene.snapshot())
+      try scene.scroll(by: 2)
+      setTime(1.2)
+      _ = try stage.render(try scene.snapshot())
+      #expect(stage.renderer.isAnimating)
+
+      switch change {
+      case "resize": try scene.model.resize(grid: 2, columns: 12, rows: 5)
+      case "margins": try scene.model.redraw(["win_viewport_margins", [2, nil, 1, 0, 0, 0]])
+      default: try scene.model.resize(grid: 2, columns: 12, rows: 6)
+      }
+      let after = try scene.snapshot()
+      setTime(1.3)
+      let image = try stage.render(after)
+      if change == "same size" {
+        // Not a resize: the rows go on moving.
+        #expect(stage.renderer.isAnimating, "\(change)")
+      } else {
+        #expect(image == (try Stage(columns: 12, rows: 8).render(after)), "\(change)")
+        #expect(!stage.renderer.isAnimating, "\(change)")
+      }
+    }
+  }
+
   @Test func aResizeOrANewSessionShowsTheContentInPlace() throws {
     let scene = try Scene()
     let (stage, setTime) = try stage(duration: 1)
