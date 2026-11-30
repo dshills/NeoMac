@@ -400,6 +400,38 @@ private func exchange(_ bytes: Data, with socket: String, thenClose: Bool = fals
   #expect(try exchange(whole, with: place.socket) == .accepted)
 }
 
+@Test func aToolThatGoesAwayAfterBeingAcceptedChangesNothingForTheApp() async throws {
+  // CLI-12: the reply for the window closing is written to nobody, and that is all.
+  let place = Place()
+  let sentClosed = Atomic<Int>(0)
+  let listening = try server(at: place) { request, connection in
+    connection.send(.accepted)
+    guard request.wait else {
+      connection.close()
+      return
+    }
+    // The window closes some time after the tool has gone.
+    Thread.sleep(forTimeInterval: 0.2)
+    connection.send(.closed(status: 3))
+    connection.send(.closed(status: 3))
+    connection.close()
+    sentClosed.add(1, ordering: .relaxed)
+  }
+  defer { listening.stop() }
+
+  let waiting = CLIFrame.encode(CLIRequest(action: .open, wait: true, cwd: "/work").encoded())
+  // `exchange` closes its end as soon as it has read the first reply.
+  #expect(try exchange(waiting, with: place.socket) == .accepted)
+  for _ in 0..<200 where sentClosed.load(ordering: .relaxed) == 0 {
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  #expect(sentClosed.load(ordering: .relaxed) == 1)
+
+  // The app's side is none the worse for it.
+  let plain = CLIFrame.encode(CLIRequest(action: .open, cwd: "/work").encoded())
+  #expect(try exchange(plain, with: place.socket) == .accepted)
+}
+
 // MARK: - The built tool itself
 
 /// The `neomac` executable the package builds. It is in the build's products directory,

@@ -18,7 +18,7 @@ enum ServerLauncher {
       .appendingPathComponent("nvim/bin/nvim").path
   }
 
-  /// - Throws: `ServerCommand.Failure.notExecutable` when the binary cannot be run, and
+  /// - Throws: `ServerCommand.Failure` when the binary's path is relative or cannot be run, and
   ///   `POSIXFailure` when the system could not start the process (SPEC.md PROC-15).
   static func launch(
     settings: Settings, files: [String] = [], cliArguments: [String] = [],

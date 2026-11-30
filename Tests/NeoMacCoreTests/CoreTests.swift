@@ -137,6 +137,29 @@ private final class Counter: @unchecked Sendable {
       == ["--embed", "--cmd", "set", "noswapfile", "-u", "NONE", "a.txt", "b c.txt"])
 }
 
+@Test func theConfiguredBinaryIsTrimmedExpandedAndHasToBeAnAbsolutePath() throws {
+  // BUND-3. Whitespace around it is not part of the path, and only whitespace is empty.
+  #expect(
+    try ServerCommand.make(configuredPath: "  /bin/ls \n", bundledPath: "/bin/cat").executable
+      == "/bin/ls")
+  #expect(
+    try ServerCommand.make(configuredPath: "  \t ", bundledPath: "/bin/cat").executable
+      == "/bin/cat")
+  // A leading ~ is the home directory.
+  let home = NSHomeDirectory()
+  let seen = try ServerCommand.make(
+    configuredPath: "~/bin/nvim", bundledPath: "/bin/cat", isExecutableFile: { _ in true })
+  #expect(seen.executable == home + "/bin/nvim")
+  // A relative path is refused as it was entered, whether or not a file of that name
+  // could be found somewhere.
+  for relative in ["nvim", "bin/nvim", "./nvim", "../nvim", "~no-such-user-neomac/nvim"] {
+    #expect(throws: ServerCommand.Failure.notAbsolute(path: relative)) {
+      try ServerCommand.make(
+        configuredPath: " \(relative) ", bundledPath: "/bin/cat", isExecutableFile: { _ in true })
+    }
+  }
+}
+
 @Test func aConfiguredBinaryThatCannotRunIsAnErrorNotAFallback() {
   #expect(throws: ServerCommand.Failure.notExecutable(path: "/nonexistent")) {
     try ServerCommand.make(

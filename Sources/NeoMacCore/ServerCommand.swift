@@ -13,13 +13,17 @@ public struct ServerCommand: Sendable, Equatable {
   public enum Failure: Error, Equatable, Sendable {
     /// The binary to run does not exist or is not an executable file (SPEC.md BUND-3).
     case notExecutable(path: String)
+    /// The "Neovim binary" setting is a relative path, which no directory gives a meaning
+    /// to (SPEC.md BUND-3). The path is as it was entered.
+    case notAbsolute(path: String)
   }
 
   /// Chooses the binary and builds the arguments.
   ///
   /// The "Neovim binary" setting is used when it is not empty, and the bundled binary
   /// otherwise. A configured path that cannot be run is an error naming that path; the
-  /// bundled binary is never used in its place (BUND-3).
+  /// bundled binary is never used in its place (BUND-3). The setting is trimmed, a leading
+  /// `~` is expanded, and what results has to be an absolute path.
   ///
   /// - Parameters:
   ///   - configuredPath: the "Neovim binary" setting.
@@ -33,7 +37,14 @@ public struct ServerCommand: Sendable, Equatable {
     isExecutableFile: (String) -> Bool = ServerCommand.isExecutableFile
   ) throws -> ServerCommand {
     let trimmed = configuredPath.trimmingCharacters(in: .whitespacesAndNewlines)
-    let path = trimmed.isEmpty ? bundledPath : (trimmed as NSString).expandingTildeInPath
+    let path: String
+    if trimmed.isEmpty {
+      path = bundledPath
+    } else {
+      path = (trimmed as NSString).expandingTildeInPath
+      // A `~name` for a user there is not stays as it was, and is relative too.
+      guard path.hasPrefix("/") else { throw Failure.notAbsolute(path: trimmed) }
+    }
     guard isExecutableFile(path) else { throw Failure.notExecutable(path: path) }
     let extra = extraArguments.split(whereSeparator: \.isWhitespace).map(String.init)
     return ServerCommand(executable: path, arguments: ["--embed"] + extra + cliArguments + files)

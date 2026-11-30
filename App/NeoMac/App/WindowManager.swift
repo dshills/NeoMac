@@ -94,6 +94,13 @@ final class WindowManager {
           "Neovim cannot be started",
           "\(path) does not exist or is not an executable file. "
             + "Check the Neovim binary setting.", telling: refused))
+    } catch ServerCommand.Failure.notAbsolute(let path) {
+      // SPEC.md BUND-3: a relative path is relative to nothing.
+      return .failed(
+        refuse(
+          "Neovim cannot be started",
+          "\(path) is not a full path. The Neovim binary setting takes a path that starts "
+            + "with / or ~, or is left empty for the bundled Neovim.", telling: refused))
     } catch let failure as POSIXFailure {
       // SPEC.md PROC-15: the binary and the system's error text.
       let path = settings.nvimPath.isEmpty ? ServerLauncher.bundledNvimPath : settings.nvimPath
