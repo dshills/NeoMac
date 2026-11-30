@@ -135,7 +135,23 @@ final class EditorView: NSView {
     // While the window is being resized the last frame stays where it is, at its own
     // size, anchored to the top-left corner; it is never stretched.
     metalLayer.contentsGravity = .topLeft
-    metalLayer.backgroundColor = NSColor.textBackgroundColor.cgColor
+    showSystemBackground(in: NSApp.effectiveAppearance)
+  }
+
+  /// Until the first state arrives nothing is drawn, and the layer's own background is
+  /// what shows: the system's text background, light or dark as the appearance is
+  /// (SPEC.md REND-13). A layer keeps the colour it was given, so it is given again when
+  /// the appearance changes.
+  private func showSystemBackground(in appearance: NSAppearance) {
+    appearance.performAsCurrentDrawingAppearance {
+      metalLayer.backgroundColor = NSColor.textBackgroundColor.cgColor
+    }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    // Once the server's colours are shown, the appearance has no say in them.
+    if shownSnapshot == nil { showSystemBackground(in: effectiveAppearance) }
   }
 
   @available(*, unavailable)
@@ -250,7 +266,7 @@ final class EditorView: NSView {
 
   /// Draws now rather than at the next display refresh, as part of the current layout.
   private func drawForLiveResize() {
-    guard renderer.needsDisplay, metalLayer.drawableSize.width >= 1,
+    guard hasFrameToDraw, metalLayer.drawableSize.width >= 1,
       let drawable = metalLayer.nextDrawable(),
       let commandBuffer = renderer.makeCommandBuffer()
     else { return }
@@ -262,6 +278,11 @@ final class EditorView: NSView {
   }
 
   // MARK: - Drawing
+
+  /// Whether there is a frame to present. Before the first state arrives there is not,
+  /// whatever has changed in the renderer: with no grids and no colours a frame would be
+  /// a black rectangle, so the layer's own background is left showing (SPEC.md REND-13).
+  private var hasFrameToDraw: Bool { renderer.needsDisplay && shownSnapshot != nil }
 
   /// Gives the view the state its next frame is to show.
   /// - Parameter flushTimes: when the flushes this state covers were read; the frame that
@@ -305,7 +326,7 @@ final class EditorView: NSView {
   ///
   /// The display link is used only to pace animations, which want a frame every refresh.
   func requestFrame() {
-    guard renderer.needsDisplay, !drawIsScheduled else { return }
+    guard hasFrameToDraw, !drawIsScheduled else { return }
     let now = CACurrentMediaTime()
     let decision = pacer.decide(now: now, lastDraw: lastDrawTime, lastRefresh: lastDrawRefresh)
     if decision.time <= now {
@@ -342,7 +363,7 @@ final class EditorView: NSView {
 
   @objc private func displayLinkFired(_ link: CADisplayLink) {
     // Only an animation keeps the link running; anything else is drawn when asked for.
-    if renderer.needsDisplay {
+    if hasFrameToDraw {
       requestFrame()
     } else {
       link.isPaused = true
@@ -353,7 +374,7 @@ final class EditorView: NSView {
   /// - Parameter refresh: the refresh a paced frame is drawn just ahead of; nil for a
   ///   frame drawn at once.
   private func drawFrame(aimedAt refresh: CFTimeInterval?) {
-    guard renderer.needsDisplay, metalLayer.drawableSize.width >= 1 else { return }
+    guard hasFrameToDraw, metalLayer.drawableSize.width >= 1 else { return }
     let began = CACurrentMediaTime()
     guard let drawable = metalLayer.nextDrawable(),
       let commandBuffer = renderer.makeCommandBuffer()

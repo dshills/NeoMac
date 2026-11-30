@@ -233,3 +233,40 @@ import Testing
   try screen.redraw(["grid_cursor_goto", [2, 0, 0]], ["grid_destroy", [2]])
   #expect(screen.state.cursor == nil)
 }
+
+// MARK: RPC-8: which failure, when an event breaks RPC-5 and a limit at once
+
+@Test func withinOneEventInvalidDataIsFoundBeforeALimit() throws {
+  // The sign of a size and the types of the parameters are examined before any limit.
+  var negativeWidth = Screen()
+  #expect(throws: MsgPackError.invalid) {
+    try negativeWidth.redraw(["grid_resize", [1, -1, 5000]])
+  }
+  var negativeHeight = Screen()
+  #expect(throws: MsgPackError.invalid) {
+    try negativeHeight.redraw(["grid_resize", [1, 5000, -1]])
+  }
+  var wrongType = Screen()
+  #expect(throws: MsgPackError.unexpectedType(expected: "integer")) {
+    try wrongType.redraw(["grid_resize", [1, 5000, "tall"]])
+  }
+}
+
+@Test func theFirstEventThatFailsDecidesAndTheOnesBeforeItHaveBeenApplied() throws {
+  var limitFirst = Screen()
+  #expect(throws: MsgPackError.limitExceeded("grid size")) {
+    try limitFirst.redraw(
+      ["grid_resize", [1, 10, 5]], ["grid_resize", [2, 5000, 10]], ["grid_resize", [3, -1, 10]])
+  }
+  #expect(limitFirst.state.grid(1)?.width == 10)
+  #expect(limitFirst.state.grid(2) == nil)
+  #expect(limitFirst.state.grid(3) == nil)
+
+  var invalidFirst = Screen()
+  #expect(throws: MsgPackError.invalid) {
+    try invalidFirst.redraw(
+      ["grid_resize", [1, 10, 5]], ["grid_resize", [3, -1, 10]], ["grid_resize", [2, 5000, 10]])
+  }
+  #expect(invalidFirst.state.grid(1)?.width == 10)
+  #expect(invalidFirst.state.grid(2) == nil)
+}

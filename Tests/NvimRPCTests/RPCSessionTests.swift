@@ -426,3 +426,25 @@ func aMalformedFrameClosesTheSessionAsInvalidData(frame: MsgPackValue) async {
   #expect(methods == ["nvim_paste", "marker"])
   harness.session.close()
 }
+
+// MARK: RPC-8: a message is read whole as MessagePack before anything in it is acted on
+
+@Test func aLimitLaterInAMessageIsFoundBeforeTheMessageIsActedOn() async {
+  // The handler would call the notification invalid, but it is never reached: the same
+  // message nests deeper than the limit further on.
+  let harness = Harness(onNotification: { _, _ in throw MsgPackError.invalid })
+  harness.session.start()
+  // [2, "redraw", [nil, [[[... 70 levels ...]]]]]
+  var bytes: [UInt8] = [0x93, 0x02, 0xa6] + Array("redraw".utf8) + [0x92, 0xc0]
+  bytes += [UInt8](repeating: 0x91, count: 70) + [0xc0]
+  harness.transport.deliver(bytes)
+  #expect(await harness.closed())
+  #expect(harness.closeReasons.value == [.limitExceeded("nesting depth")])
+
+  // Without the nesting, the same handler is reached and the message is invalid data.
+  let plain = Harness(onNotification: { _, _ in throw MsgPackError.invalid })
+  plain.session.start()
+  plain.transport.deliver([2, "redraw", [nil, nil]])
+  #expect(await plain.closed())
+  #expect(plain.closeReasons.value == [.invalidData])
+}

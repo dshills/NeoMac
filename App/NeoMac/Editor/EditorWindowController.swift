@@ -165,8 +165,10 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     // Native tabs and full screen; each tab stays a window with its own server (WIN-5).
     window.tabbingIdentifier = "NeoMacEditor"
     window.collectionBehavior.insert(.fullScreenPrimary)
-    // The title bar takes the editor's background colour (SPEC.md REND-13).
+    // The title bar takes the editor's background colour (SPEC.md REND-13). Until the
+    // server has sent its colours, that is the same system colour the editor view shows.
     window.titlebarAppearsTransparent = true
+    window.backgroundColor = .textBackgroundColor
     updateMinimumSize()
 
     view.onInput = { [weak self] text, key in self?.sendInput(text, key: key) }
