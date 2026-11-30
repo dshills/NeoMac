@@ -46,6 +46,9 @@ enum MainMenu {
     let key = item.keyEquivalent
     guard !key.isEmpty else { return nil }
     let mask = item.keyEquivalentModifierMask
+    // A chord with the Fn (globe) key, as macOS gives Start Dictation… and Emoji &
+    // Symbols, is not one a shortcut here can be: it is no key equivalent to clash with.
+    guard !mask.contains(.function) else { return nil }
     // An upper-case key equivalent means Shift without saying so in the mask.
     let impliesShift = key != key.lowercased() && key == key.uppercased()
     return Shortcut(
