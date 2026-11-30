@@ -268,6 +268,28 @@ func aMalformedFrameClosesTheSessionAsInvalidData(frame: MsgPackValue) async {
   #expect(harness.transport.isClosed)
 }
 
+@Test func unawaitedRequestsOfDifferentMethodsAreWrittenInTheOrderTheyWereSent() async throws {
+  // KEY-10: a key, a paste from the menu, a key, a command from the menu, a key.
+  let harness = Harness()
+  harness.session.start()
+  let sent: [(String, [MsgPackValue])] = [
+    ("nvim_input", ["a"]), ("nvim_paste", ["pasted", true, -1]), ("nvim_input", ["b"]),
+    ("nvim_exec_lua", ["vim.cmd(...)", ["write"]]), ("nvim_input", ["c"]),
+  ]
+  for (method, params) in sent {
+    harness.session.send(method, params)
+  }
+  let transport = harness.transport
+  #expect(await eventually { transport.writtenMessages.count == sent.count })
+  let messages = transport.writtenMessages
+  #expect(messages.count == sent.count)
+  let written = messages.compactMap { message -> [MsgPackValue]? in
+    guard case .array(let fields) = message, fields.count == 4 else { return nil }
+    return [fields[2], fields[3]]
+  }
+  #expect(written == sent.map { [.string($0.0), .array($0.1)] })
+}
+
 @Test func anUnawaitedRequestThatFailsIsLoggedOnceAndNeverResent() async throws {
   let harness = Harness()
   harness.session.start()

@@ -486,15 +486,15 @@ final class EditorView: NSView {
       layout: layout)
     {
     case .send(let text): send(text)
-    case .inputMethod: offerToInputSystem(event)
+    case .inputMethod: offerToInputSystem(event, key)
     case .drop: break
     }
   }
 
   /// Hands a key-down to the text input system, which calls back into `insertText`,
   /// `setMarkedText` or `doCommand(by:)`. Whatever those produce is sent as one input.
-  private func offerToInputSystem(_ event: NSEvent) {
-    inputBuffer.beginEvent()
+  private func offerToInputSystem(_ event: NSEvent, _ key: KeyEvent) {
+    inputBuffer.beginEvent(key)
     interpretKeyEvents([event])
     if let text = inputBuffer.endEvent() {
       send(text)
@@ -505,6 +505,15 @@ final class EditorView: NSView {
   /// or sent at once when there is none (the emoji picker, dictation).
   func deliver(_ input: String) {
     if let text = inputBuffer.add(input) {
+      send(text)
+    }
+  }
+
+  /// Takes a command the text input system handed back: kept or sent as `deliver` does.
+  func deliverCommand(selectorNamed selector: String) {
+    if let text = inputBuffer.addCommand(
+      selectorNamed: selector, config: keyConfig, layout: layout)
+    {
       send(text)
     }
   }

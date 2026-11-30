@@ -4,7 +4,8 @@
 /// A key it does not use comes back as one of these commands and is then sent to Neovim.
 /// A command with no entry here sends nothing.
 public enum DoCommandMap {
-  private static let keys: [String: String] = [
+  /// Every command with an input, by selector name (the table in SPEC.md IME-3).
+  public static let keys: [String: String] = [
     "insertNewline:": "<CR>",
     "insertLineBreak:": "<CR>",
     "insertNewlineIgnoringFieldEditor:": "<CR>",

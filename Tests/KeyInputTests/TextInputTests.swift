@@ -189,3 +189,142 @@ private let notFound = NSRange(location: NSNotFound, length: 0)
   #expect(DoCommandMap.key(forSelectorNamed: "insertNewline") == nil)
   #expect(DoCommandMap.key(forSelectorNamed: "") == nil)
 }
+
+@Test func theTableOfCommandsIsTheOneInTheSpec() {
+  // SPEC.md IME-3, row for row.
+  #expect(
+    DoCommandMap.keys == [
+      "insertNewline:": "<CR>", "insertLineBreak:": "<CR>",
+      "insertNewlineIgnoringFieldEditor:": "<CR>",
+      "insertTab:": "<Tab>", "insertTabIgnoringFieldEditor:": "<Tab>",
+      "insertBacktab:": "<S-Tab>",
+      "deleteBackward:": "<BS>", "deleteForward:": "<Del>",
+      "cancelOperation:": "<Esc>", "complete:": "<Esc>",
+      "moveLeft:": "<Left>", "moveBackward:": "<Left>",
+      "moveRight:": "<Right>", "moveForward:": "<Right>",
+      "moveUp:": "<Up>", "moveDown:": "<Down>",
+      "moveToBeginningOfLine:": "<Home>", "moveToLeftEndOfLine:": "<Home>",
+      "scrollToBeginningOfDocument:": "<Home>",
+      "moveToEndOfLine:": "<End>", "moveToRightEndOfLine:": "<End>",
+      "scrollToEndOfDocument:": "<End>",
+      "pageUp:": "<PageUp>", "scrollPageUp:": "<PageUp>",
+      "pageDown:": "<PageDown>", "scrollPageDown:": "<PageDown>",
+    ])
+}
+
+// MARK: - IME-3: a key the input method hands back is sent as the key it is
+
+private let controlN = KeyEvent(keyCode: 0x2d, modifiers: .control)
+private let layoutWithN = FakeLayout(keys: [
+  0x2d: ["n", "N"], 0x0d: ["w", "W"], 0x00: ["a", "A"],
+])
+
+@Test func aControlChordHandedBackIsSentAsTheChordNotAsTheCommandItWasNamed() {
+  // The system's key bindings call Control-N `moveDown:`; Neovim is to have <C-n>.
+  var buffer = InputEventBuffer()
+  buffer.beginEvent(controlN)
+  #expect(buffer.addCommand(selectorNamed: "moveDown:", layout: layoutWithN) == nil)
+  #expect(buffer.endEvent() == "<C-n>")
+
+  // A chord whose command has no entry is not lost.
+  buffer.beginEvent(KeyEvent(keyCode: 0x0d, modifiers: .control))
+  #expect(buffer.addCommand(selectorNamed: "deleteWordBackward:", layout: layoutWithN) == nil)
+  #expect(buffer.endEvent() == "<C-w>")
+  buffer.beginEvent(KeyEvent(keyCode: 0x0d, modifiers: [.control, .shift]))
+  #expect(buffer.addCommand(selectorNamed: "noop:", layout: layoutWithN) == nil)
+  #expect(buffer.endEvent() == "<C-S-w>")
+
+  // Option acting as Meta is part of the chord too.
+  let meta = KeyConfig(leftOption: .meta, rightOption: .meta)
+  buffer.beginEvent(KeyEvent(keyCode: 0x00, modifiers: .leftOption))
+  #expect(
+    buffer.addCommand(selectorNamed: "noop:", config: meta, layout: layoutWithN) == nil)
+  #expect(buffer.endEvent() == "<M-a>")
+}
+
+@Test func aNamedKeyHandedBackKeepsItsNameAndItsModifiers() {
+  var buffer = InputEventBuffer()
+  // Shift-Return comes back as insertNewline: or insertLineBreak:.
+  buffer.beginEvent(KeyEvent(keyCode: 0x24, modifiers: .shift))
+  #expect(buffer.addCommand(selectorNamed: "insertNewline:", layout: layoutWithN) == nil)
+  #expect(buffer.endEvent() == "<S-CR>")
+  // F5 comes back as complete:.
+  buffer.beginEvent(KeyEvent(keyCode: 0x60))
+  #expect(buffer.addCommand(selectorNamed: "complete:", layout: layoutWithN) == nil)
+  #expect(buffer.endEvent() == "<F5>")
+  // Shift-Left comes back as a command with no entry.
+  buffer.beginEvent(KeyEvent(keyCode: 0x7b, modifiers: .shift))
+  #expect(
+    buffer.addCommand(selectorNamed: "moveLeftAndModifySelection:", layout: layoutWithN) == nil)
+  #expect(buffer.endEvent() == "<S-Left>")
+  // With no modifier the two readings agree.
+  buffer.beginEvent(KeyEvent(keyCode: 0x35))
+  #expect(buffer.addCommand(selectorNamed: "cancelOperation:", layout: layoutWithN) == nil)
+  #expect(buffer.endEvent() == "<Esc>")
+}
+
+@Test func textCommittedAndTheKeyHandedBackGoAsOneInputInThatOrder() {
+  // Korean 2-Set: a syllable is being composed and Control-N is pressed. The input method
+  // commits the syllable and hands the key back.
+  var buffer = InputEventBuffer()
+  buffer.beginEvent(controlN)
+  #expect(buffer.add("한") == nil)
+  #expect(buffer.addCommand(selectorNamed: "moveDown:", layout: layoutWithN) == nil)
+  #expect(buffer.endEvent() == "한<C-n>")
+}
+
+@Test func oneKeyDownIsSentAsItselfOnceHoweverManyCommandsComeBack() {
+  var buffer = InputEventBuffer()
+  buffer.beginEvent(controlN)
+  #expect(buffer.addCommand(selectorNamed: "moveDown:", layout: layoutWithN) == nil)
+  #expect(buffer.addCommand(selectorNamed: "moveDown:", layout: layoutWithN) == nil)
+  #expect(buffer.addCommand(selectorNamed: "insertNewline:", layout: layoutWithN) == nil)
+  #expect(buffer.endEvent() == "<C-n>")
+  // The next key-down starts afresh.
+  buffer.beginEvent(controlN)
+  #expect(buffer.addCommand(selectorNamed: "noop:", layout: layoutWithN) == nil)
+  #expect(buffer.endEvent() == "<C-n>")
+}
+
+@Test func aKeyWithNoNotationOfItsOwnIsSentAsTheCommandOrNotAtAll() {
+  var buffer = InputEventBuffer()
+  // A letter with no modifier, or with Option left to the layout, is text when it is
+  // anything: handed back as a command, only the command says what it was.
+  buffer.beginEvent(KeyEvent(keyCode: 0x00))
+  #expect(buffer.addCommand(selectorNamed: "insertNewline:", layout: layoutWithN) == nil)
+  #expect(buffer.endEvent() == "<CR>")
+  buffer.beginEvent(KeyEvent(keyCode: 0x00, modifiers: .shift))
+  #expect(buffer.addCommand(selectorNamed: "noop:", layout: layoutWithN) == nil)
+  #expect(buffer.endEvent() == nil)
+  buffer.beginEvent(KeyEvent(keyCode: 0x00, modifiers: .leftOption))
+  #expect(buffer.addCommand(selectorNamed: "transpose:", layout: layoutWithN) == nil)
+  #expect(buffer.endEvent() == nil)
+  // A Control chord on a key the layout has no character for has no notation (KEY-2).
+  buffer.beginEvent(KeyEvent(keyCode: 0x0a, modifiers: .control))
+  #expect(buffer.addCommand(selectorNamed: "noop:", layout: layoutWithN) == nil)
+  #expect(buffer.endEvent() == nil)
+  buffer.beginEvent(KeyEvent(keyCode: 0x0a, modifiers: .control))
+  #expect(buffer.addCommand(selectorNamed: "moveDown:", layout: layoutWithN) == nil)
+  #expect(buffer.endEvent() == "<Down>")
+  // Without a key-down being handled, or without being told the key, the command is all
+  // there is, and each one is its own input.
+  #expect(buffer.addCommand(selectorNamed: "moveDown:", layout: layoutWithN) == "<Down>")
+  #expect(buffer.addCommand(selectorNamed: "noop:", layout: layoutWithN) == nil)
+  buffer.beginEvent()
+  #expect(buffer.addCommand(selectorNamed: "moveDown:", layout: layoutWithN) == nil)
+  #expect(buffer.addCommand(selectorNamed: "insertNewline:", layout: layoutWithN) == nil)
+  #expect(buffer.endEvent() == "<Down><CR>")
+}
+
+@Test func theModeAndTheInputMethodSettingDoNotChangeWhatAHandedBackKeyIs() {
+  // Outside text-entry modes with "Text-entry modes only", a letter is a direct key when
+  // it is typed (KEY-2 d). Handed back as a command it is still only a command.
+  let textEntryOnly = KeyConfig(inputMethodInAllModes: false)
+  let letter = KeyEvent(keyCode: 0x00)
+  #expect(
+    KeyTranslator.handedBackNotation(letter, config: textEntryOnly, layout: layoutWithN) == nil)
+  #expect(KeyTranslator.handedBackNotation(letter, layout: layoutWithN) == nil)
+  #expect(
+    KeyTranslator.handedBackNotation(controlN, config: textEntryOnly, layout: layoutWithN)
+      == "<C-n>")
+}

@@ -59,8 +59,16 @@
       }
       await wait { window.state == .attached }
       let firstPID = window.serverPID
+      // The Multigrid setting is read when a window opens and holds for every attach in
+      // it (PROC-4). The window opened with it on; turned off now, the restarted server
+      // must still be attached to with multigrid, which shows as more than the one grid.
+      let multigridSetting = delegate.settings.multigrid
+      let gridsBefore = window.view.shownSnapshot?.grids.count ?? 0
+      delegate.settings.multigrid = false
       window.sendForSelfTest(":restart! +qall!<CR>")
       await wait { window.serverPID == nil && window.state == .attached }
+      // The setting only matters at an attach: put it back before anything else runs.
+      delegate.settings.multigrid = multigridSetting
       check("restart: attached to the new server", window.state == .attached)
       check("restart: the new server is reached by address", window.serverAddress != nil)
       check("restart: the new server is still owned", window.ownsServer)
@@ -68,6 +76,13 @@
       await wait { rowText(window, row: 0) == "after the restart" }
       check(
         "restart: typing reaches the new server", rowText(window, row: 0) == "after the restart")
+      let gridsAfter = window.view.shownSnapshot?.grids.count ?? 0
+      report.append(
+        "restart: Multigrid was \(multigridSetting) when the window opened and off at the restart; "
+          + "grids before \(gridsBefore), after \(gridsAfter)")
+      if multigridSetting {
+        check("restart: the window keeps the Multigrid value it opened with", gridsAfter > 1)
+      }
       if let firstPID {
         await wait { kill(firstPID, 0) != 0 }
         check("restart: the old server has gone", kill(firstPID, 0) != 0)

@@ -94,12 +94,43 @@ public struct MarkedTextState: Sendable, Equatable {
 public struct InputEventBuffer: Sendable, Equatable {
   public private(set) var isHandlingEvent = false
   private var collected = ""
+  /// The key-down being handled, when the caller gave it.
+  private var key: KeyEvent?
+  /// Whether that key-down has been sent under its own notation (IME-3).
+  private var keySent = false
 
   public init() {}
 
-  public mutating func beginEvent() {
+  /// - Parameter key: the key-down about to be offered to the input system, so that it
+  ///   can be sent as itself if the input system hands it back as a command.
+  public mutating func beginEvent(_ key: KeyEvent? = nil) {
     isHandlingEvent = true
     collected = ""
+    self.key = key
+    keySent = false
+  }
+
+  /// Adds a command the input system handed back through `doCommand(by:)` (SPEC.md
+  /// IME-3). Returns as `add` does.
+  ///
+  /// A key-down with a notation of its own is sent as that, once, whatever the command:
+  /// the system's key bindings name Control-N `moveDown:`, and Neovim is to have
+  /// `<C-n>`, not `<Down>`. Any other key, and a command that arrives outside a key-down,
+  /// is sent as the command's entry in `DoCommandMap`, or not at all when it has none.
+  public mutating func addCommand(
+    selectorNamed selector: String, config: KeyConfig = KeyConfig(),
+    layout: any LayoutTranslator
+  ) -> String? {
+    if isHandlingEvent, let key {
+      // One key-down is one key, however many commands the input system makes of it.
+      if keySent { return nil }
+      if let notation = KeyTranslator.handedBackNotation(key, config: config, layout: layout) {
+        keySent = true
+        return add(notation)
+      }
+    }
+    guard let mapped = DoCommandMap.key(forSelectorNamed: selector) else { return nil }
+    return add(mapped)
   }
 
   /// Adds input. Returns the text to send now, or nil when it was kept for `endEvent`.
@@ -114,6 +145,8 @@ public struct InputEventBuffer: Sendable, Equatable {
   /// composition is still going on).
   public mutating func endEvent() -> String? {
     isHandlingEvent = false
+    key = nil
+    keySent = false
     defer { collected = "" }
     return collected.isEmpty ? nil : collected
   }

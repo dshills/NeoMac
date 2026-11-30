@@ -59,6 +59,22 @@ public enum KeyTranslator {
     }
   }
 
+  /// The notation of a key-down that the input system handed back as a command, when the
+  /// key has one of its own: a named key, or a chord with Control or with Option acting as
+  /// Meta (SPEC.md IME-3). Nil for any other key, which is known only by the command.
+  ///
+  /// What the key is does not depend on the mode here: the input system has already had
+  /// the key, so KEY-2 (d) has nothing to decide.
+  public static func handedBackNotation(
+    _ event: KeyEvent, config: KeyConfig = KeyConfig(), layout: any LayoutTranslator
+  ) -> String? {
+    var config = config
+    config.inputMethodInAllModes = true
+    guard case .send(let text) = translate(event, config: config, mode: "insert", layout: layout)
+    else { return nil }
+    return text
+  }
+
   /// - Parameters:
   ///   - mode: the current mode's name, from `mode_change`.
   ///   - layout: the current keyboard layout.

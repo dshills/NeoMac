@@ -82,10 +82,9 @@ extension EditorView: @preconcurrency NSTextInputClient {
     0
   }
 
-  /// A key the input method did not use, handed back as a command (IME-3).
+  /// A key the input method did not use, handed back as a command (IME-3): sent as the
+  /// key it is when it has a notation of its own, and otherwise as the command's key.
   override func doCommand(by selector: Selector) {
-    if let key = DoCommandMap.key(forSelectorNamed: NSStringFromSelector(selector)) {
-      deliver(key)
-    }
+    deliverCommand(selectorNamed: NSStringFromSelector(selector))
   }
 }
