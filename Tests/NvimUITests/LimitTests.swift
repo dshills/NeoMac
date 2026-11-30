@@ -270,3 +270,35 @@ import Testing
   #expect(invalidFirst.state.grid(1)?.width == 10)
   #expect(invalidFirst.state.grid(2) == nil)
 }
+
+// MARK: RPC-8: one grid_resize that exceeds several limits
+
+@Test func ofSeveralLimitsOneGridResizeExceedsTheFirstInOrderIsNamed() throws {
+  // Grid size, then grid count, then total cells.
+  let limits = UILimits(maxGridColumns: 10, maxGridRows: 10, maxTotalCells: 20, maxGrids: 1)
+  var screen = Screen(limits: limits)
+  try screen.redraw(["grid_resize", [1, 5, 4]])
+
+  // A second grid, too wide, one grid too many and over the cell budget: grid size.
+  #expect(throws: MsgPackError.limitExceeded("grid size")) {
+    try screen.redraw(["grid_resize", [2, 11, 10]])
+  }
+  // Within the size, still one too many and over the budget: grid count.
+  var count = Screen(limits: limits)
+  try count.redraw(["grid_resize", [1, 5, 4]])
+  #expect(throws: MsgPackError.limitExceeded("grid count")) {
+    try count.redraw(["grid_resize", [2, 10, 10]])
+  }
+  // The existing grid grown: no grid is created, so only the budget is left to exceed.
+  var cells = Screen(limits: limits)
+  try cells.redraw(["grid_resize", [1, 5, 4]])
+  #expect(throws: MsgPackError.limitExceeded("total cells")) {
+    try cells.redraw(["grid_resize", [1, 10, 10]])
+  }
+  // And too large as well: grid size comes first for an existing grid too.
+  var both = Screen(limits: limits)
+  try both.redraw(["grid_resize", [1, 5, 4]])
+  #expect(throws: MsgPackError.limitExceeded("grid size")) {
+    try both.redraw(["grid_resize", [1, 11, 10]])
+  }
+}

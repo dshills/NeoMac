@@ -78,6 +78,9 @@ private func input(
       == input("left", "release", 3, 4, 9))
   #expect(MouseTracker.nearest(row: 3, col: 4, gridWidth: 10, gridHeight: 5) == (3, 4))
   #expect(MouseTracker.nearest(row: 3, col: 4, gridWidth: 0, gridHeight: 0) == (0, 0))
+  // A grid with no columns still has rows to be near, and the other way round.
+  #expect(MouseTracker.nearest(row: 3, col: 4, gridWidth: 0, gridHeight: 5) == (3, 0))
+  #expect(MouseTracker.nearest(row: 9, col: 4, gridWidth: 10, gridHeight: 0) == (0, 4))
 }
 
 @Test func buttonsAreTrackedSeparately() {
