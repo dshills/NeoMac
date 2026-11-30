@@ -377,3 +377,23 @@ private func answeringExitReason(_ answers: [String?]) -> InMemoryTransport {
     ConnectError.text(for: ConnectError.resolution(host: "nowhere.invalid", message: "unknown"))
       == "Cannot resolve nowhere.invalid: unknown")
 }
+
+// MARK: PROC-9, PROC-10: a server left running after NeoMac closed the connection
+
+@Test func theFailureSheetNamesTheAddressOfAServerThatIsLeftRunning() {
+  // NeoMac's own child is ended when the sheet is closed: there is nothing to name.
+  #expect(Endpoint.spawned.leftRunningNote == nil)
+  // An external server, and the replacement of a spawned one after `:restart`, are not
+  // NeoMac's processes: they are left running where they were reached.
+  let socket = ServerAddress.unix(path: "/tmp/nvim.sock")
+  #expect(Endpoint.external(socket).leftRunningNote == "Neovim is still running at /tmp/nvim.sock.")
+  #expect(
+    Endpoint.spawned.afterRestart(to: socket).leftRunningNote
+      == "Neovim is still running at /tmp/nvim.sock.")
+  let tcp = ServerAddress.tcp(host: "localhost", port: 6666)
+  #expect(
+    Endpoint.spawned.afterConnect(to: tcp).leftRunningNote
+      == "Neovim is still running at localhost:6666.")
+  // Attached to nothing: nothing to say.
+  #expect(Endpoint(connection: .none, owned: true).leftRunningNote == nil)
+}

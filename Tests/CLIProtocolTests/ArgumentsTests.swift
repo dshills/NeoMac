@@ -134,3 +134,40 @@ func versionIsRecognised(flag: String) {
   #expect(CLICommand.parse(["--server", "--help"]) == .connect(address: "--help"))
   #expect(CLICommand.parse(["--server", "-h", "--help"]) == .help)
 }
+
+// MARK: CLI-8: an option given more than once
+
+@Test func theLastServerOptionSuppliesTheAddress() {
+  #expect(
+    CLICommand.parse(["--server", "/tmp/a", "--server", "/tmp/b"]) == .connect(address: "/tmp/b"))
+  #expect(
+    CLICommand.parse(["--server=/tmp/a", "--server", "/tmp/b"]) == .connect(address: "/tmp/b"))
+  #expect(
+    CLICommand.parse(["--server", "/tmp/a", "--server=/tmp/b"]) == .connect(address: "/tmp/b"))
+  // The earlier ones are not examined, not even for having an address at all.
+  #expect(CLICommand.parse(["--server=", "--server", "/tmp/b"]) == .connect(address: "/tmp/b"))
+  // The last one is, and it is the one that counts.
+  #expect(
+    CLICommand.parse(["--server", "/tmp/a", "--server="])
+      == .usageError("--server needs an address"))
+  #expect(
+    CLICommand.parse(["--server", "/tmp/a", "--server"])
+      == .usageError("--server needs an address"))
+}
+
+@Test func aRepeatedFlagMeansWhatItMeansOnce() {
+  #expect(
+    CLICommand.parse(["-w", "file", "--wait"])
+      == .open(files: ["file"], wait: true, nvimArguments: []))
+  #expect(CLICommand.parse(["--help", "-h", "--help"]) == .help)
+  #expect(CLICommand.parse(["-V", "--version"]) == .version)
+}
+
+@Test func anUnknownOptionIsReportedBeforeAServerOptionWithNoAddress() {
+  #expect(CLICommand.parse(["--server=", "--bogus"]) == .usageError("unknown option --bogus"))
+  #expect(CLICommand.parse(["--bogus", "--server"]) == .usageError("unknown option --bogus"))
+  // And a missing address before a breach of what --server may be combined with.
+  #expect(
+    CLICommand.parse(["file", "--server", "/tmp/a", "--server"])
+      == .usageError("--server needs an address"))
+}

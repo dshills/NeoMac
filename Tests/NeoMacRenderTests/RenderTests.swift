@@ -650,6 +650,48 @@ struct CursorRenderTests {
     #expect(image[stage.x(1).lowerBound, 0] == white)
   }
 
+  @Test func aThinCursorIsNeverThinnerThanOnePixelNorWiderThanItsCell() throws {
+    // RPC-9: a percentage below 1 is taken as 1, and one above 100 as 100.
+    let stage = try Stage(columns: 4, rows: 2)
+    let green = Pixel(rgb: 0x00ff00)
+    let metrics = stage.metrics
+    for percentage in [0, -40] {
+      var vertical = try model(
+        mode: [
+          "cursor_shape": "vertical", "cell_percentage": .int(Int64(percentage)), "attr_id": 5,
+        ])
+      var image = try stage.render(try vertical.snapshot())
+      #expect(count(image, stage, col: 1, row: 0, green) == metrics.cellHeight)
+      #expect(image[stage.x(1).lowerBound, 0] == green)
+
+      var horizontal = try model(
+        mode: [
+          "cursor_shape": "horizontal", "cell_percentage": .int(Int64(percentage)), "attr_id": 5,
+        ])
+      image = try stage.render(try horizontal.snapshot())
+      #expect(count(image, stage, col: 1, row: 0, green) == metrics.cellWidth)
+      #expect(image[stage.x(1).lowerBound, metrics.cellHeight - 1] == green)
+    }
+    var wide = try model(mode: ["cursor_shape": "vertical", "cell_percentage": 250, "attr_id": 5])
+    let image = try stage.render(try wide.snapshot())
+    #expect(count(image, stage, col: 1, row: 0, green) == metrics.cellWidth * metrics.cellHeight)
+    // And it does not reach into the next cell.
+    #expect(count(image, stage, col: 2, row: 0, green) == 0)
+  }
+
+  @Test func aBlockCoversTheWholeCellWhateverItsPercentage() throws {
+    let stage = try Stage(columns: 4, rows: 2)
+    var none = try model(mode: ["cursor_shape": "block", "cell_percentage": 0, "attr_id": 5])
+    var some = try model(mode: ["cursor_shape": "block", "cell_percentage": 30, "attr_id": 5])
+    var unknown = try model(mode: ["cursor_shape": "triangle", "cell_percentage": 30, "attr_id": 5])
+    let image = try stage.render(try none.snapshot())
+    #expect(image == (try stage.render(try some.snapshot())))
+    // A shape that is none of the three is a block too.
+    #expect(image == (try stage.render(try unknown.snapshot())))
+    #expect(image[stage.x(1).lowerBound, 0] == Pixel(rgb: 0x00ff00))
+    #expect(image[stage.x(1).upperBound - 1, stage.metrics.cellHeight - 1] == Pixel(rgb: 0x00ff00))
+  }
+
   @Test func theCursorIsAHollowBlockWhenTheWindowIsNotKey() throws {
     let stage = try Stage(columns: 4, rows: 2)
     var model = try model(mode: ["cursor_shape": "vertical", "cell_percentage": 25, "attr_id": 5])

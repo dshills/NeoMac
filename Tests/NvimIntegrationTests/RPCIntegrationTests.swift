@@ -228,3 +228,58 @@ func decodesARealApiInfoResponseSplitAtEveryByte() throws {
     #expect(try halves.next() == expected)
   }
 }
+
+// MARK: RPC-8 and PROC-9 with a real server
+
+@Test(.timeLimit(.minutes(1)))
+func aRealServerThatExceedsALimitEndsTheSessionAndThenEndsByItself() async throws {
+  let closeReasons = Locked<[CloseReason]>([])
+  let handlers = RPCSession.Handlers(onClose: { reason in
+    closeReasons.update { $0.append(reason) }
+  })
+  let (session, child) = try spawnEmbeddedNvim(handlers: handlers)
+  #expect(try await session.request("nvim_eval", ["1+1"]) == 2)
+
+  // A real server cannot be made to put stray bytes on the channel: an embedded Neovim
+  // points its standard output elsewhere and keeps the channel to itself. It can be made
+  // to exceed a limit: here, an answer nested deeper than 64 levels.
+  let nested = "local t = {} for _ = 1, 70 do t = { t } end return t"
+  await #expect(throws: RPCSessionError.closed(.limitExceeded("nesting depth"))) {
+    try await session.request("nvim_exec_lua", [.string(nested), []])
+  }
+  #expect(closeReasons.value == [.limitExceeded("nesting depth")])
+
+  // NeoMac closes the connection, and the server ends by itself: nothing has to be
+  // signalled for it to go (PROC-9).
+  session.close()
+  #expect(await child.waitForExit() == .exited(code: 1))
+}
+
+@Test(.timeLimit(.minutes(1)))
+func anEmbeddedNvimWhoseChannelClosesKeepsUnsavedChangesInASwapFile() async throws {
+  let folder = FileManager.default.temporaryDirectory
+    .appendingPathComponent("neomac-swap-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: folder) }
+
+  // Started with -n like every test server, so swap files are turned on here, and kept
+  // in a directory of the test's own.
+  let (session, child) = try spawnEmbeddedNvim()
+  _ = try await session.request(
+    "nvim_command", [.string("set directory=\(folder.path)// updatecount=200")])
+  _ = try await session.request("nvim_command", [.string("edit \(folder.path)/notes.txt")])
+  _ = try await session.request(
+    "nvim_buf_set_lines", [0, 0, -1, false, ["words that were never saved"]])
+
+  session.close()
+  #expect(await child.waitForExit() == .exited(code: 1))
+
+  let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+  #expect(!names.contains("notes.txt"))
+  let swaps = names.filter { $0.hasSuffix(".swp") }
+  #expect(swaps.count == 1)
+  if let swap = swaps.first {
+    let bytes = try Data(contentsOf: folder.appendingPathComponent(swap))
+    #expect(bytes.range(of: Data("words that were never saved".utf8)) != nil)
+  }
+}

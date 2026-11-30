@@ -200,6 +200,34 @@
         passed = false
       }
 
+      // A server that exceeds a NeoMac limit (RPC-8): the failure sheet, status 70, and
+      // its process gone once the sheet is closed (PROC-9).
+      do {
+        known = windows.controllers
+        let run = try ToolRun(["--wait"], directory: folder, socket: socketPath)
+        if let window = await newController(after: known), let pid = window.serverPID {
+          // A notification nested deeper than 64 levels.
+          window.sendForSelfTest(
+            ":lua local t = {} for _ = 1, 70 do t = { t } end vim.rpcnotify(0, 'deep', t)<CR>")
+          await wait { window.state == .failed }
+          check(
+            "limit: a server that exceeds a limit shows the failure sheet", window.state == .failed)
+          check("limit: the tool waits while the sheet is up", run.process.isRunning)
+          window.requestClose()
+          let status = await run.status(within: 8)
+          report.append(
+            "limit: exit status after the sheet: \(status.map(String.init) ?? "still running")")
+          check("limit: a failure sheet gives 70", status == 70)
+          await wait { kill(pid, 0) != 0 }
+          check("limit: the server's process has gone", kill(pid, 0) != 0)
+        } else {
+          check("limit: a window whose server exceeds a limit", false)
+        }
+      } catch {
+        report.append("limit: the tool could not be run: \(error)")
+        passed = false
+      }
+
       // NeoMac ▸ Acknowledgements shows every license text in the bundle.
       let acknowledgements = AcknowledgementsWindowController.shared
       acknowledgements.show()

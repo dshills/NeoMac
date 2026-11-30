@@ -27,6 +27,18 @@ func attachingReportsTheServerAndProducesAScreen() async throws {
 }
 
 @Test(.timeLimit(.minutes(1)))
+func aBlockCursorComesWithACellPercentageOfZero() async throws {
+  // Why RPC-9 brings a percentage below 1 into range without logging it: for a block,
+  // which is what normal mode has by default, 0 is what Neovim sends.
+  let nvim = try await AttachedNvim.start()
+  let result = try await ScreenCompare.expectMatch(nvim, "after attach")
+  let mode = try #require(result.frame.mode)
+  #expect(mode.cursorShape == .block)
+  #expect(mode.cellPercentage == 0)
+  #expect(await nvim.quit() == .exited(code: 0))
+}
+
+@Test(.timeLimit(.minutes(1)))
 func typingText() async throws {
   let nvim = try await AttachedNvim.start()
   try await nvim.input("ihello world<Esc>")

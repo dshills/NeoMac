@@ -103,6 +103,35 @@ func restartIsFollowedToTheNewServer(multigrid: Bool) async throws {
 }
 
 @Test(.timeLimit(.minutes(1)))
+func aRestartedServerWhoseConnectionNeoMacClosesStaysWithItsUnsavedText() async throws {
+  // PROC-9, PROC-10: after RPC-5 or RPC-8 NeoMac closes its connection to a server that is
+  // not its child and leaves it alone. This is what the failure sheet's "still running
+  // at" rests on: the server goes on listening where it was, with what was in it.
+  let nvim = try await AttachedNvim.start()
+  nvim.session.rpc.send("nvim_command", ["restart! +qall!"])
+  let events = EventReader(nvim.session)
+  let text = try #require(await events.restartAddress(), "no restart event arrived")
+  #expect(await events.closeReason() == .eof)
+  let address = parseAddress(text).normalized()
+
+  let (first, _) = try await attach(to: address, generation: 2, multigrid: false)
+  _ = try await first.rpc.request("nvim_input", ["inever saved<Esc>"], timeout: .seconds(5))
+  let pid = try await first.rpc.request("nvim_eval", ["getpid()"], timeout: .seconds(5))
+  // Closed as on an error: no detach, no quit.
+  first.close()
+
+  let (second, _) = try await attach(to: address, generation: 3, multigrid: false)
+  #expect(try await second.rpc.request("nvim_eval", ["getpid()"], timeout: .seconds(5)) == pid)
+  #expect(
+    try await second.rpc.request("nvim_eval", ["getline(1)"], timeout: .seconds(5))
+      == "never saved")
+  #expect(try await second.rpc.request("nvim_eval", ["&modified"], timeout: .seconds(5)) == 1)
+
+  second.rpc.send("nvim_command", ["qa!"])
+  #expect(await EventReader(second).closeReason() == .eof)
+}
+
+@Test(.timeLimit(.minutes(1)))
 func theServerARestartStartedIsToldToQuitWhenItsWindowHasGone() async throws {
   // PROC-6, PROC-13: the window closes between the old channel closing and the new
   // connection. The new server is owned, and nothing else would ever stop it.

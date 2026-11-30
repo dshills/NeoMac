@@ -76,6 +76,15 @@ public struct Endpoint: Sendable, Equatable {
     Endpoint(connection: .address(address), owned: false)
   }
 
+  /// What the failure sheet says about a server NeoMac closed its connection to because
+  /// of an error and has left running (SPEC.md PROC-9, PROC-10): one reached at an
+  /// address, which is not NeoMac's process to end and may hold unsaved changes. Nil for
+  /// NeoMac's own child, which it ends when the sheet is closed.
+  public var leftRunningNote: String? {
+    guard case .address(let address) = connection else { return nil }
+    return "Neovim is still running at \(address.text)."
+  }
+
   /// What closing the window does to the server.
   public enum CloseAction: Sendable, Equatable {
     /// Ask the server to quit with `confirm qall`; the window closes when its channel

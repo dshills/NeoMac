@@ -815,9 +815,13 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     }
     switch reason {
     case .invalidData:
-      fail(description: "Invalid data received from Neovim")
+      fail(
+        description: "Invalid data received from Neovim",
+        detail: tracker.endpoint.leftRunningNote)
     case .limitExceeded(let name):
-      fail(description: "Neovim exceeded a NeoMac limit: \(name)")
+      fail(
+        description: "Neovim exceeded a NeoMac limit: \(name)",
+        detail: tracker.endpoint.leftRunningNote)
     case .localClose:
       finishClosing()
     case .eof:
@@ -889,6 +893,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       on: window, description: description, detail: detail,
       standardError: child?.stderrTail ?? []
     ) { [weak self] in
+      // A spawned server that has not ended by itself is ended now (SPEC.md PROC-9). One
+      // that is not NeoMac's child is never signalled.
       self?.terminateServer()
       self?.finishClosing()
     }

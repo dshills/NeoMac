@@ -360,3 +360,40 @@ private func allRows(_ screen: Screen) -> [String] {
   try screen.redraw(["grid_resize", [1, 5, 2]])
   #expect(screen.state.grid(1)?.sizeVersion == resized)
 }
+
+// MARK: RPC-9: cursor values the protocol does not allow
+
+@Test func cursorValuesTheProtocolDoesNotAllowAreBroughtIntoRange() throws {
+  var screen = try Screen(columns: 4, rows: 1)
+  try screen.redraw(
+    [
+      "mode_info_set",
+      [
+        true,
+        [
+          ["name": "a", "cursor_shape": "triangle", "cell_percentage": 25],
+          ["name": "b", "cursor_shape": "vertical", "cell_percentage": -40],
+          ["name": "c", "cursor_shape": "horizontal", "cell_percentage": 250],
+          ["name": "d", "blinkwait": -700, "blinkon": 400, "blinkoff": 250],
+          ["name": "e", "blinkwait": 700, "blinkon": -1, "blinkoff": -1],
+        ],
+      ],
+    ],
+    ["mode_change", ["e", -3]],
+    ["flush", []])
+  let modes = screen.state.modes
+  // A shape that is none of the three is a block.
+  #expect(modes[0].cursorShape == .block)
+  // A percentage is never below 0 or above 100 once read; drawing takes 0 as 1.
+  #expect(modes[1].cellPercentage == 0)
+  #expect(modes[2].cellPercentage == 100)
+  // A negative time is 0, which turns blinking off.
+  #expect(modes[3].blinkWait == 0)
+  #expect(modes[3].blinkOn == 400)
+  #expect(modes[4].blinkOn == 0)
+  #expect(modes[4].blinkOff == 0)
+  // A negative mode index has no entry: the cursor of REND-9, and nothing is thrown.
+  let snapshot = try #require(screen.output.snapshots.last)
+  #expect(snapshot.mode == nil)
+  #expect(snapshot.modeName == "e")
+}
