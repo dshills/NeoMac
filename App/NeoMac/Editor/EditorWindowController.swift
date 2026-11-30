@@ -148,8 +148,15 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     window.delegate = self
     // New windows start at 120 by 40 cells, or at the size of the editor window most
     // recently resized (SPEC.md WIN-3).
-    let grid = settings.newWindowGridSize
     let cell = view.cellSize
+    // A size remembered from a larger display is cut down to what fits the display the
+    // window is on, which is the one `center()` below places it on.
+    let available = (window.screen ?? NSScreen.main).map {
+      NSWindow.contentRect(forFrameRect: $0.visibleFrame, styleMask: window.styleMask).size
+    }
+    let grid = GridSize.opening(
+      settings.newWindowGridSize, cellWidth: Double(cell.width), cellHeight: Double(cell.height),
+      available: available.map { (Double($0.width), Double($0.height)) })
     window.setContentSize(
       NSSize(
         width: (cell.width * CGFloat(grid.columns)).rounded(.up),

@@ -330,3 +330,28 @@ private final class Counter: @unchecked Sendable {
       contentWidth: Int(grown.width), contentHeight: Int(grown.height), cellWidth: 20,
       cellHeight: 40) == (20, 4))
 }
+
+@Test func aNewWindowOpensWithTheRememberedGridCutDownToWhatTheScreenHolds() {
+  // WIN-3. Cells of 8 by 16 points; a screen with room for 1440 by 800 points of content.
+  let screen = (width: 1440.0, height: 800.0)
+  func opening(_ columns: Int, _ rows: Int) -> (columns: Int, rows: Int) {
+    GridSize.opening((columns, rows), cellWidth: 8, cellHeight: 16, available: screen)
+  }
+  // It fits: used as it is.
+  #expect(opening(120, 40) == (120, 40))
+  #expect(opening(180, 50) == (180, 50))
+  // Too wide, too tall, both: each dimension on its own.
+  #expect(opening(300, 40) == (180, 40))
+  #expect(opening(120, 90) == (120, 50))
+  #expect(opening(300, 90) == (180, 50))
+  // Never fewer than 20 by 4, whatever the screen or the record.
+  #expect(
+    GridSize.opening((300, 90), cellWidth: 100, cellHeight: 300, available: screen) == (20, 4))
+  #expect(opening(3, 1) == (20, 4))
+  // A fraction of a cell left over is not a cell.
+  #expect(
+    GridSize.opening((300, 90), cellWidth: 7.5, cellHeight: 15.5, available: (1444, 801))
+      == (192, 51))
+  // With no screen to go by, the record is used.
+  #expect(GridSize.opening((300, 90), cellWidth: 8, cellHeight: 16, available: nil) == (300, 90))
+}

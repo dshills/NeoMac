@@ -101,3 +101,36 @@ func versionIsRecognised(flag: String) {
   #expect(CLIExitStatus.usage == 64)
   #expect(CLIExitStatus.unavailable == 69)
 }
+
+// MARK: CLI-8: which of help, version and a usage error wins
+
+@Test func helpWinsOverVersionAndBothWinOverAUsageError() {
+  // Help, wherever it stands before `--`, whatever else is there.
+  for line in [
+    ["--help", "--version"], ["-V", "-h"], ["--bogus", "--help"], ["--help", "--bogus"],
+    ["--server", "addr", "--help"], ["--server=", "-h", "file.txt"],
+    ["--wait", "a.txt", "-h", "-V", "-x"],
+  ] {
+    #expect(CLICommand.parse(line) == .help, "\(line)")
+  }
+  // Version, when help is not asked for.
+  for line in [
+    ["--version", "--bogus"], ["--bogus", "-V"], ["--server", "addr", "file.txt", "--version"],
+    ["-w", "-V", "a.txt"],
+  ] {
+    #expect(CLICommand.parse(line) == .version, "\(line)")
+  }
+  // Without either, the first thing wrong is what is reported.
+  #expect(CLICommand.parse(["--bogus", "-x"]) == .usageError("unknown option --bogus"))
+  #expect(CLICommand.parse(["-x", "--server"]) == .usageError("unknown option -x"))
+}
+
+@Test func helpAndVersionAfterTheSeparatorAreNeovims() {
+  #expect(
+    CLICommand.parse(["a.txt", "--", "--help", "--version"])
+      == .open(files: ["a.txt"], wait: false, nvimArguments: ["--help", "--version"]))
+  // And the word after --server is its address, whatever it looks like.
+  #expect(CLICommand.parse(["--server", "--version"]) == .connect(address: "--version"))
+  #expect(CLICommand.parse(["--server", "--help"]) == .connect(address: "--help"))
+  #expect(CLICommand.parse(["--server", "-h", "--help"]) == .help)
+}

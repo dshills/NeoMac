@@ -71,6 +71,29 @@ public enum GridSize {
     return (max(current.width, minimum.width), max(current.height, minimum.height))
   }
 
+  /// The grid a new window opens with (SPEC.md WIN-3): the one asked for, with fewer
+  /// columns or rows where that many would not fit the space there is on the screen, and
+  /// never fewer than 20 by 4.
+  ///
+  /// - Parameter available: the largest content size, in points, a window can have on
+  ///   the screen it opens on. Nil when that is not known: the grid is then used as it is.
+  public static func opening(
+    _ grid: (columns: Int, rows: Int), cellWidth: Double, cellHeight: Double,
+    available: (width: Double, height: Double)?
+  ) -> (columns: Int, rows: Int) {
+    guard let available, cellWidth > 0, cellHeight > 0 else {
+      return (max(minimumColumns, grid.columns), max(minimumRows, grid.rows))
+    }
+    let fitting = (
+      columns: Int((available.width / cellWidth).rounded(.down)),
+      rows: Int((available.height / cellHeight).rounded(.down))
+    )
+    return (
+      max(minimumColumns, min(grid.columns, fitting.columns)),
+      max(minimumRows, min(grid.rows, fitting.rows))
+    )
+  }
+
   /// The whole number of columns and rows that fit `content`, never fewer than 20 by 4.
   public static func fitting(
     contentWidth: Int, contentHeight: Int, cellWidth: Int, cellHeight: Int
