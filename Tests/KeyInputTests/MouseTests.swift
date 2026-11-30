@@ -174,3 +174,29 @@ private func input(
   // A runaway delta is bounded.
   #expect(ScrollAccumulator.coarse(deltaX: 0, deltaY: 1e9).count == 100)
 }
+
+// MOUSE-4, MOUSE-5: one event with steps on both axes
+
+@Test func anEventWithStepsOnBothAxesGivesAllItsVerticalStepsFirst() {
+  var scroll = ScrollAccumulator()
+  #expect(
+    scroll.precise(deltaX: 17, deltaY: -50, cellWidth: 8, cellHeight: 16)
+      == [.down, .down, .down, .left, .left])
+  var other = ScrollAccumulator()
+  #expect(
+    other.precise(deltaX: -24, deltaY: 32, cellWidth: 8, cellHeight: 16)
+      == [.up, .up, .right, .right, .right])
+  #expect(
+    ScrollAccumulator.coarse(deltaX: 2, deltaY: -3) == [.down, .down, .down, .left, .left])
+  #expect(ScrollAccumulator.coarse(deltaX: -1.2, deltaY: 0.5) == [.up, .right, .right])
+}
+
+@Test func aWheelEventIsNeverMoreThanAHundredStepsOnAnAxis() {
+  let steps = ScrollAccumulator.coarse(deltaX: -250, deltaY: 100.5)
+  #expect(steps.count == 200)
+  #expect(steps.prefix(100).allSatisfy { $0 == .up })
+  #expect(steps.suffix(100).allSatisfy { $0 == .right })
+  #expect(ScrollAccumulator.coarse(deltaX: 0, deltaY: 100).count == 100)
+  #expect(ScrollAccumulator.coarse(deltaX: 0, deltaY: 99.5).count == 100)
+  #expect(ScrollAccumulator.coarse(deltaX: 0, deltaY: 99).count == 99)
+}

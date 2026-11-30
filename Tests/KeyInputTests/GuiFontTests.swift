@@ -1,3 +1,4 @@
+import Foundation
 import KeyInput
 import Testing
 
@@ -119,4 +120,26 @@ import Testing
   ] {
     #expect(ClickableURL.permittedScheme(of: other) == nil, "\(other)")
   }
+}
+
+@Test func aCommandClickOpensAWebOrMailLinkAndLeavesEveryOtherCellToNeovim() {
+  #expect(
+    ClickableURL.click(on: "https://example.com/a?b=c")
+      == .open(URL(string: "https://example.com/a?b=c")!))
+  #expect(
+    ClickableURL.click(on: "MailTo:someone@example.com")
+      == .open(URL(string: "MailTo:someone@example.com")!))
+  // No URL, or a scheme that is not opened: an ordinary click.
+  #expect(ClickableURL.click(on: nil) == .sendToNeovim)
+  #expect(ClickableURL.click(on: "") == .sendToNeovim)
+  #expect(ClickableURL.click(on: "file:///etc/passwd") == .sendToNeovim)
+  #expect(ClickableURL.click(on: "example.com") == .sendToNeovim)
+}
+
+@Test func aLinkThatIsNotAValidURLIsNotOpenedAndIsNotNeovimsClickEither() {
+  for text in ["https://ex ample.com", "http://exa mple.com/a b", "https://[::1", "https://%"] {
+    #expect(ClickableURL.click(on: text) == .cannotOpen, "\(text)")
+  }
+  // The same text under a scheme that is never opened is an ordinary click.
+  #expect(ClickableURL.click(on: "ftp://ex ample.com") == .sendToNeovim)
 }

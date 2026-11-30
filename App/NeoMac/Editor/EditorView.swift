@@ -29,6 +29,11 @@ final class EditorView: NSView {
   var mouseEnabled = false
   var mouse = MouseTracker()
   var scrollAccumulator = ScrollAccumulator()
+  /// Opens a link in the application that handles it and says whether that worked
+  /// (SPEC.md REND-16). The self-test replaces it, so that no browser is opened.
+  var openLink: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+  /// Called when a link could not be opened. The self-test replaces it too.
+  var linkFailed: () -> Void = { NSSound.beep() }
   /// Called when the number of whole cells that fit the view changes.
   var onGridSizeChange: ((_ columns: Int, _ rows: Int) -> Void)?
 

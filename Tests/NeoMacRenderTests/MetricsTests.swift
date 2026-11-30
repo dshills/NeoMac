@@ -201,6 +201,45 @@ import Testing
   #expect(selection.size == 21)
 }
 
+@Test func theSizeAdjustmentStaysWhenTheSizeItIsAddedToChanges() {
+  // FONT-4: two points bigger at 13 is 15, and 18 once the Settings size is 16.
+  var selection = FontSelection(settingsFamily: "", settingsSize: 13)
+  _ = selection.adjustSize(by: 1)
+  _ = selection.adjustSize(by: 1)
+  #expect(selection.size == 15)
+  #expect(selection.setSettings(family: "", size: 16) == .changed)
+  #expect(selection.size == 18)
+  #expect(selection.fontSet.size == 18)
+
+  // guifont beginning to override, changing its size and ceasing to override.
+  _ = selection.setGuifont("Menlo:h20")
+  #expect(selection.size == 22)
+  _ = selection.setGuifont("Menlo:h10")
+  #expect(selection.size == 12)
+  _ = selection.setGuifont("")
+  #expect(selection.size == 18)
+
+  // The sum is clamped, and the adjustment is still there when the sum is back in range.
+  _ = selection.setGuifont("Menlo:h71")
+  #expect(selection.size == 72)
+  _ = selection.setGuifont("")
+  #expect(selection.size == 18)
+  // Smaller from a clamped size is one point down from the size in use.
+  _ = selection.setGuifont("Menlo:h71")
+  #expect(selection.adjustSize(by: -1) == .changed)
+  #expect(selection.size == 71)
+  _ = selection.setGuifont("")
+  #expect(selection.size == 16)
+
+  // Actual Size ends the adjustment for sizes given later too.
+  _ = selection.adjustSize(by: -1)
+  #expect(selection.size == 15)
+  _ = selection.resetSize()
+  #expect(selection.size == 16)
+  _ = selection.setSettings(family: "", size: 11)
+  #expect(selection.size == 11)
+}
+
 @Test func linespaceBelowZeroCountsAsZero() {
   var selection = FontSelection(settingsFamily: "", settingsSize: 13)
   #expect(selection.setLinespace(-3) == .unchanged)

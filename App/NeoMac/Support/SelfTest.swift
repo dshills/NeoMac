@@ -235,28 +235,69 @@
         await wait { view.mouseEnabled }
         report.append("mouse enabled: \(view.mouseEnabled)")
         let cell = view.cellSize
-        let point = view.convert(
-          NSPoint(x: cell.width * 6.5, y: view.bounds.height - cell.height * 0.5), to: nil)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-          if let event = NSEvent.mouseEvent(
-            with: type, location: point, modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0,
-            clickCount: 1, pressure: 1)
-          {
-            if type == .leftMouseDown {
-              view.mouseDown(with: event)
-            } else {
-              view.mouseUp(with: event)
+        /// Left button down and up over a cell of row 0 of the screen.
+        @MainActor func click(column: Double, holding flags: NSEvent.ModifierFlags = []) {
+          let point = view.convert(
+            NSPoint(x: cell.width * (column + 0.5), y: view.bounds.height - cell.height * 0.5),
+            to: nil)
+          for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            if let event = NSEvent.mouseEvent(
+              with: type, location: point, modifierFlags: flags,
+              timestamp: ProcessInfo.processInfo.systemUptime,
+              windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0,
+              clickCount: 1, pressure: 1)
+            {
+              if type == .leftMouseDown {
+                view.mouseDown(with: event)
+              } else {
+                view.mouseUp(with: event)
+              }
             }
           }
         }
+        click(column: 6)
         await wait { view.shownSnapshot?.cursor?.row == 0 && view.shownSnapshot?.cursor?.col == 6 }
         if let cursor = view.shownSnapshot?.cursor {
           report.append(
             "cursor after clicking row 0, column 6: row \(cursor.row), column \(cursor.col)")
         }
         report.append("grids: \(view.shownSnapshot?.grids.map(\.id).sorted() ?? [])")
+
+        // A Command-click on a link that cannot be opened (REND-16): the link is asked for
+        // once, the failure is signalled once, and the click is not Neovim's, so the cursor
+        // stays where the click before left it. Nothing is opened and no sound is played:
+        // the view's two hooks are replaced for the check.
+        let namespace = "vim.api.nvim_create_namespace('neomac-self-test')"
+        controller.sendForSelfTest(
+          ":lua vim.api.nvim_buf_set_extmark(0, \(namespace), 0, 0, "
+            + "{end_col = 3, url = 'https://example.invalid/self-test'})<CR>")
+        @MainActor func linkAtColumnOne() -> String? {
+          guard let snapshot = view.shownSnapshot,
+            let hit = Compositor.hit(snapshot, row: 0, col: 1), let grid = snapshot.grid(hit.grid)
+          else { return nil }
+          return snapshot.highlights[grid.cell(row: hit.row, col: hit.col).hl].url
+        }
+        await wait { linkAtColumnOne() != nil }
+        var asked: [String] = []
+        var failures = 0
+        let hooks = (view.openLink, view.linkFailed)
+        view.openLink = { url in
+          asked.append(url.absoluteString)
+          return false
+        }
+        view.linkFailed = { failures += 1 }
+        click(column: 1, holding: .command)
+        // Long enough for a click that was wrongly sent to move the cursor.
+        try? await Task.sleep(for: .milliseconds(200))
+        (view.openLink, view.linkFailed) = hooks
+        let after = view.shownSnapshot?.cursor
+        report.append(
+          "Command-click on a link that cannot be opened: link in the cell "
+            + "\(linkAtColumnOne() ?? "none"), asked to open \(asked), failures signalled "
+            + "\(failures), cursor row \(after?.row ?? -1), column \(after?.col ?? -1)")
+        controller.sendForSelfTest(
+          ":lua vim.api.nvim_buf_clear_namespace(0, \(namespace), 0, -1)<CR>")
+        await wait { linkAtColumnOne() == nil }
 
         // A split (its separator is drawn from geometry) and a font change through
         // guifont, which must change the grid's size while the window keeps its own.

@@ -104,3 +104,39 @@ private let keyWithNoCharacter: UInt16 = 0x0a
   // A key that produces nothing is left to the system, as before.
   #expect(route(keyWithNoCharacter, .control, composing: false) == .inputMethod)
 }
+
+// MARK: KEY-2: a key that produces no character
+
+@Test func aKeyThatProducesNothingGoesToTheInputSystemInEveryModeUnlessCommandIsHeld() {
+  // It has no name and no character, so there is nothing to send it as (KEY-3, KEY-5).
+  for mode in ["insert", "normal", "visual", "cmdline_normal", "terminal"] {
+    for config in [KeyConfig(), textEntryOnly, meta] {
+      for composing in [false, true] {
+        for modifiers: KeyModifiers in [[], .shift, .control, .leftOption, [.control, .shift]] {
+          let got = route(
+            keyWithNoCharacter, modifiers, composing: composing, config: config, mode: mode)
+          #expect(got == .inputMethod, "\(mode) \(modifiers)")
+        }
+        let chord = route(
+          keyWithNoCharacter, .command, composing: composing, config: config, mode: mode)
+        #expect(chord == .drop, "\(mode)")
+      }
+    }
+  }
+}
+
+// MARK: IME-6: outside text-entry modes, a key with a character does not reach the input method
+
+@Test func withTheInputMethodKeptToTextEntryModesNoKeyWithACharacterReachesItElsewhere() {
+  for keyCode in FakeLayout.us.keys.keys {
+    for mode in ["normal", "visual", "operator", "visual_select"] {
+      for modifiers: KeyModifiers in [[], .shift, .control, .command, [.control, .shift]] {
+        let got = route(keyCode, modifiers, composing: false, config: textEntryOnly, mode: mode)
+        guard case .send = got else {
+          Issue.record("key \(keyCode) with \(modifiers) in \(mode) went to \(got)")
+          continue
+        }
+      }
+    }
+  }
+}

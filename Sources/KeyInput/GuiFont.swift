@@ -1,3 +1,5 @@
+import Foundation
+
 /// One entry of a `guifont` value: `Name[:hSIZE][:b][:i]` (SPEC.md FONT-2).
 public struct GuiFontEntry: Sendable, Equatable {
   /// The family name, with underscores read as spaces. For an entry that is not valid,
@@ -129,5 +131,25 @@ public enum ClickableURL {
     guard let colon = text.firstIndex(of: ":") else { return nil }
     let scheme = text[..<colon].lowercased()
     return schemes.contains(scheme) ? scheme : nil
+  }
+
+  /// What a Command-click does on a cell.
+  public enum Click: Sendable, Equatable {
+    /// The cell has no URL, or one with a scheme that is not opened: the click is
+    /// Neovim's, like any other.
+    case sendToNeovim
+    /// Open this. The click is not Neovim's, whether or not opening works.
+    case open(URL)
+    /// A web or mail link whose text is not a valid URL. There is nothing to open, and the
+    /// click is still not Neovim's.
+    case cannotOpen
+  }
+
+  /// Decides a Command-click from the URL of the highlight of the cell clicked, if it has
+  /// one.
+  public static func click(on text: String?) -> Click {
+    guard let text, permittedScheme(of: text) != nil else { return .sendToNeovim }
+    guard let url = URL(string: text) else { return .cannotOpen }
+    return .open(url)
   }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import KeyInput
 import MsgPack
 import NvimRPC
 import NvimTestSupport
@@ -120,6 +121,25 @@ func combiningCharacters() async throws {
   // The marks stay in the cell of the character they combine with (GRID-3).
   #expect(result.frame.grid(1)?.rows[0].prefix(3).map(\.text) == ["x", accented, "y"])
   #expect(result.frame.grid(1)?.rows[1].prefix(3).map(\.text) == ["x", fourMarks, "y"])
+  #expect(await nvim.quit() == .exited(code: 0))
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aLinkGivesItsCellsAHighlightWithItsURL() async throws {
+  // REND-16: what a Command-click goes by. The pinned Neovim reports the URL of an
+  // extmark in the highlight of the cells it covers, and in no other cell's.
+  let nvim = try await AttachedNvim.start()
+  try await nvim.request("nvim_buf_set_lines", [0, 0, -1, false, [.string("see the link here")]])
+  let namespace = try await nvim.request("nvim_create_namespace", ["neomac-test"])
+  let link = "https://example.com/a?b=c"
+  let options: MsgPackValue = ["end_col": 12, "url": .string(link)]
+  _ = try await nvim.request("nvim_buf_set_extmark", [0, namespace, 0, 8, options])
+  let result = try await ScreenCompare.expectMatch(nvim, "a link")
+  let frame = result.frame
+  let urls = (frame.grid(1)?.rows[0].prefix(17) ?? []).map { frame.highlights[$0.hl].url }
+  #expect(urls == (0..<17).map { (8..<12).contains($0) ? link : nil })
+  #expect(ClickableURL.click(on: urls[8]) == .open(URL(string: link)!))
+  #expect(ClickableURL.click(on: urls[0]) == .sendToNeovim)
   #expect(await nvim.quit() == .exited(code: 0))
 }
 
