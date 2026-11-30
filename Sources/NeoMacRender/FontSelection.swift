@@ -26,6 +26,9 @@ public struct FontSelection {
   private var settingsFamily: String
   private var settingsSize: Double
   private var guifont: GuiFontChoice?
+  /// The reported value the override came from, kept so that it can be worked out again
+  /// when the Settings size changes: an entry with no size takes that size (FONT-2).
+  private var guifontValue = ""
   /// Points added by View ▸ Bigger and Smaller.
   private var sizeAdjustment = 0.0
 
@@ -79,11 +82,13 @@ public struct FontSelection {
     let entries = GuiFont.parse(value)
     guard !entries.isEmpty else {
       guifont = nil
+      guifontValue = ""
       return apply()
     }
     switch GuiFont.choose(from: entries, defaultSize: settingsSize, isInstalled: Self.isInstalled) {
     case .success(let choice):
       guifont = choice
+      guifontValue = value
       return apply()
     case .failure(let unavailable):
       return .unavailable(message: unavailable.message)
@@ -102,6 +107,14 @@ public struct FontSelection {
   public mutating func setSettings(family: String, size: Double) -> Outcome {
     settingsFamily = family
     settingsSize = size
+    // An override is worked out again with the new size. If nothing it names is installed
+    // any more, it stays as it last was.
+    if guifont != nil,
+      case .success(let choice) = GuiFont.choose(
+        from: GuiFont.parse(guifontValue), defaultSize: size, isInstalled: Self.isInstalled)
+    {
+      guifont = choice
+    }
     return apply()
   }
 

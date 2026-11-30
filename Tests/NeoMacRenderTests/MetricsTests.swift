@@ -160,6 +160,54 @@ import Testing
   #expect(selection.fontSet.size == 16)
 }
 
+@Test func anOverrideWithNoSizeFollowsTheSettingsSizeAndOneWithASizeDoesNot() {
+  // FONT-2: an override is worked out again when the Settings font or size changes.
+  var selection = FontSelection(settingsFamily: "", settingsSize: 13)
+  #expect(selection.setGuifont("Menlo") == .changed)
+  #expect(selection.fontSet.size == 13)
+  #expect(selection.setSettings(family: "Monaco", size: 16) == .changed)
+  // The size follows; the family stays the override's.
+  #expect(selection.fontSet.familyName == "Menlo")
+  #expect(selection.fontSet.size == 16)
+
+  #expect(selection.setGuifont("Menlo:h11:b") == .changed)
+  #expect(selection.setSettings(family: "Monaco", size: 20) == .unchanged)
+  #expect(selection.fontSet.familyName == "Menlo")
+  #expect(selection.fontSet.size == 11)
+
+  // With the override gone, the Settings font as it now is.
+  #expect(selection.setGuifont("") == .changed)
+  #expect(selection.fontSet.familyName == "Monaco")
+  #expect(selection.fontSet.size == 20)
+}
+
+@Test func anUnavailableGuifontNeitherBeginsNorEndsAnOverride() {
+  // FONT-3, with no override in force: the Settings font goes on applying.
+  var plain = FontSelection(settingsFamily: "", settingsSize: 13)
+  guard case .unavailable = plain.setGuifont("NoSuchFont:h30") else {
+    Issue.record("expected the font to be reported as unavailable")
+    return
+  }
+  #expect(plain.fontSet.size == 13)
+  #expect(plain.setSettings(family: "Menlo", size: 15) == .changed)
+  #expect(plain.fontSet.familyName == "Menlo")
+  #expect(plain.fontSet.size == 15)
+
+  // With an override in force: it stays, and still follows the Settings size.
+  var overridden = FontSelection(settingsFamily: "", settingsSize: 13)
+  _ = overridden.setGuifont("Monaco")
+  guard case .unavailable = overridden.setGuifont("NoSuchFont:h30") else {
+    Issue.record("expected the font to be reported as unavailable")
+    return
+  }
+  #expect(overridden.fontSet.familyName == "Monaco")
+  #expect(overridden.setSettings(family: "Menlo", size: 15) == .changed)
+  #expect(overridden.fontSet.familyName == "Monaco")
+  #expect(overridden.fontSet.size == 15)
+  // A new window starts with no linespace.
+  #expect(overridden.linespace == 0)
+}
+
 @Test func guifontCanAskForBoldOrItalic() throws {
   var selection = FontSelection(settingsFamily: "", settingsSize: 13)
   #expect(selection.setGuifont("Menlo:h13:b") == .changed)

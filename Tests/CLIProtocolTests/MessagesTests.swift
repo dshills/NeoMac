@@ -189,3 +189,48 @@ func aFieldOfTheWrongTypeIsRejectedNamingIt(field: String, value: String) throws
 func aReplyThatIsNotOneOfTheThreeIsNotUnderstood(text: String) {
   #expect(CLIReply.decode(Data(text.utf8)) == nil)
 }
+
+// MARK: CLI-12: a request that is invalid in several ways
+
+@Test func ofSeveralThingsWrongWithARequestTheFirstInOrderIsTheReasonGiven() throws {
+  // Every later fault is left in place while the earlier ones are put right, one by one.
+  var faults: [String: String?] = [
+    "protocol": "2", "action": "\"quit\"", "wait": "1", "cwd": "\"work\"", "env": "[]",
+    "files": "[\"rel\"]", "nvim_args": "{}", "server": "0",
+  ]
+  func reason() throws -> String { try #require(rejection(request(faults))) }
+
+  #expect(try reason().contains("protocol 2"))
+  faults["protocol"] = "1"
+  // The fields are taken in the order action, wait, cwd, env, files, nvim_args, server,
+  // and their types come before what they say.
+  #expect(try reason().contains("\"wait\""))
+  faults["wait"] = "true"
+  #expect(try reason().contains("\"env\""))
+  faults["env"] = "{}"
+  #expect(try reason().contains("\"nvim_args\""))
+  faults["nvim_args"] = "[\"-R\"]"
+  #expect(try reason().contains("\"server\""))
+  faults["server"] = "\"/tmp/s\""
+  #expect(try reason() == "the action \"quit\" is not known")
+  faults["action"] = "\"open\""
+  #expect(try reason() == "\"cwd\" is not an absolute path")
+  faults["cwd"] = "\"/work\""
+  // For open: a server before a relative file.
+  #expect(try reason() == "an open request cannot name a server")
+  faults["server"] = "\"\""
+  #expect(try reason() == "the file path \"rel\" is not absolute")
+
+  // For connect: wait, files, Neovim arguments, then the server.
+  faults["action"] = "\"connect\""
+  faults["server"] = "\"nvim.sock\""
+  #expect(try reason() == "a connect request cannot wait")
+  faults["wait"] = "false"
+  #expect(try reason() == "a connect request cannot have files")
+  faults["files"] = "[]"
+  #expect(try reason() == "a connect request cannot have Neovim arguments")
+  faults["nvim_args"] = "[]"
+  #expect(try reason() == "the server's socket path \"nvim.sock\" is not absolute")
+  faults["server"] = "\"\""
+  #expect(try reason() == "a connect request must name a server")
+}
