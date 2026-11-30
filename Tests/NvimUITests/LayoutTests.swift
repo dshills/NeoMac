@@ -72,6 +72,45 @@ private func text(_ snapshot: FrameSnapshot, _ row: Int, _ col: Int) -> String? 
   #expect(text(snapshot, 2, 5) == "4")
 }
 
+@Test func gridsWithTheSameCompindexAreStackedByGridNumber() throws {
+  // GRID-8: where compindex does not decide, the greater grid number is on top, whichever
+  // was positioned first and whatever the zindex.
+  var screen = try Screen(columns: 20, rows: 10)
+  try screen.redraw(
+    ["grid_resize", [3, 6, 4]], ["grid_resize", [4, 6, 4]], ["grid_resize", [5, 6, 4]],
+    ["grid_line", [3, 0, 0, [["3", 0, 6]], false]],
+    ["grid_line", [4, 0, 0, [["4", 0, 6]], false]],
+    ["grid_line", [5, 0, 0, [["5", 0, 6]], false]],
+    // Positioned 5, 3, 4, all with compindex 7; grid 3 has by far the highest zindex.
+    ["win_float_pos", [5, nil, "NW", 1, 0.0, 0.0, true, 50, 7, 2, 2]],
+    ["win_float_pos", [3, nil, "NW", 1, 0.0, 0.0, true, 900, 7, 2, 2]],
+    ["win_float_pos", [4, nil, "NW", 1, 0.0, 0.0, true, 50, 7, 2, 2]],
+    ["flush", []])
+  var snapshot = try #require(screen.output.snapshots.last)
+  #expect(Compositor.order(snapshot).map(\.grid.id) == [1, 3, 4, 5])
+  #expect(text(snapshot, 2, 2) == "5")
+  // The mouse goes to the same grid.
+  #expect(Compositor.hit(snapshot, row: 2, col: 2, forMouse: true)?.grid == 5)
+
+  // A lower compindex puts grid 5 under the others, and then grid 4 is on top.
+  try screen.redraw(
+    ["win_float_pos", [5, nil, "NW", 1, 0.0, 0.0, true, 50, 6, 2, 2]], ["flush", []])
+  snapshot = try #require(screen.output.snapshots.last)
+  #expect(Compositor.order(snapshot).map(\.grid.id) == [1, 5, 3, 4])
+  #expect(text(snapshot, 2, 2) == "4")
+
+  // Two window grids that overlap: the greater number on top.
+  var windows = try Screen(columns: 20, rows: 10)
+  try windows.redraw(
+    ["grid_resize", [7, 6, 4]], ["grid_resize", [6, 6, 4]],
+    ["grid_line", [7, 0, 0, [["7", 0, 6]], false]],
+    ["grid_line", [6, 0, 0, [["6", 0, 6]], false]],
+    ["win_pos", [7, nil, 1, 1, 6, 4]], ["win_pos", [6, nil, 1, 1, 6, 4]], ["flush", []])
+  snapshot = try #require(windows.output.snapshots.last)
+  #expect(Compositor.order(snapshot).map(\.grid.id) == [1, 6, 7])
+  #expect(text(snapshot, 1, 1) == "7")
+}
+
 @Test func aHiddenGridIsNotComposedUntilItIsPositionedAgainAndAClosedOneIsGone() throws {
   var screen = try screen()
   try screen.redraw(
