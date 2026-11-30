@@ -171,6 +171,45 @@ import Testing
     CTFontGetSymbolicTraits(selection.fontSet.font(.bold)).contains([.traitBold, .traitItalic]))
 }
 
+@Test func guifontFlagsAddToWhatAHighlightAsksForAndNeverTakeAway() throws {
+  // FONT-2. Menlo has all four faces.
+  func traits(_ selection: FontSelection, _ face: FontFace) -> CTFontSymbolicTraits {
+    CTFontGetSymbolicTraits(selection.fontSet.font(face)).intersection([.traitBold, .traitItalic])
+  }
+  var selection = FontSelection(settingsFamily: "", settingsSize: 13)
+  _ = selection.setGuifont("Menlo:h13:b")
+  #expect(traits(selection, .regular) == .traitBold)
+  #expect(traits(selection, .bold) == .traitBold)
+  #expect(traits(selection, .italic) == [.traitBold, .traitItalic])
+  #expect(traits(selection, .boldItalic) == [.traitBold, .traitItalic])
+
+  _ = selection.setGuifont("Menlo:h13:i")
+  #expect(traits(selection, .regular) == .traitItalic)
+  #expect(traits(selection, .bold) == [.traitBold, .traitItalic])
+  #expect(traits(selection, .italic) == .traitItalic)
+
+  _ = selection.setGuifont("Menlo:h13:i:b")
+  for face in FontFace.allCases {
+    #expect(traits(selection, face) == [.traitBold, .traitItalic])
+  }
+
+  // The cell is measured from the face that draws a cell with neither attribute, which
+  // under :b is the bold face (REND-2).
+  _ = selection.setGuifont("Menlo:h13:b")
+  let bold = try #require(FontSet(family: "Menlo", size: 13)).font(.bold)
+  var character: UniChar = 0x4d
+  var glyph: CGGlyph = 0
+  CTFontGetGlyphsForCharacters(bold, &character, &glyph, 1)
+  let advance = CTFontGetAdvancesForGlyphs(bold, .horizontal, &glyph, nil, 1)
+  #expect(
+    CellMetrics(fontSet: selection.fontSet, scale: 2).cellWidth == Int((advance * 2).rounded()))
+
+  // With the flags gone, the faces are the highlight's own again.
+  _ = selection.setGuifont("Menlo:h13")
+  #expect(traits(selection, .regular).isEmpty)
+  #expect(traits(selection, .bold) == .traitBold)
+}
+
 @Test func biggerAndSmallerChangeTheSizeForTheWindowWithinTheRange() {
   var selection = FontSelection(settingsFamily: "", settingsSize: 13)
   #expect(selection.adjustSize(by: 1) == .changed)

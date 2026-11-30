@@ -143,3 +143,12 @@ import Testing
   // The same text under a scheme that is never opened is an ordinary click.
   #expect(ClickableURL.click(on: "ftp://ex ample.com") == .sendToNeovim)
 }
+
+@Test func theFieldsAfterTheNameMayComeInAnyOrder() {
+  // FONT-2: flags before the size, a flag twice, a size twice (the last one counts).
+  let expected = GuiFontEntry(name: "Menlo", size: 12, bold: true, italic: true)
+  for text in ["Menlo:h12:b:i", "Menlo:i:b:h12", "Menlo:b:h12:i:b", "Menlo:h9:i:b:h12"] {
+    #expect(GuiFont.parse(text) == [expected], "\(text)")
+  }
+  #expect(GuiFont.parse("Menlo:i") == [GuiFontEntry(name: "Menlo", italic: true)])
+}

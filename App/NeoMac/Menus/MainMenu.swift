@@ -41,6 +41,35 @@ enum MainMenu {
     (item.representedObject as? String).flatMap(MenuCommand.init(rawValue:))
   }
 
+  /// The key equivalent of a menu item, as a shortcut. Nil when it has none.
+  static func shortcut(of item: NSMenuItem) -> Shortcut? {
+    let key = item.keyEquivalent
+    guard !key.isEmpty else { return nil }
+    let mask = item.keyEquivalentModifierMask
+    // An upper-case key equivalent means Shift without saying so in the mask.
+    let impliesShift = key != key.lowercased() && key == key.uppercased()
+    return Shortcut(
+      key, command: mask.contains(.command), shift: mask.contains(.shift) || impliesShift,
+      option: mask.contains(.option), control: mask.contains(.control))
+  }
+
+  /// The items macOS has put in the menu bar itself (the window-tabbing items, the list
+  /// of windows) that have a key equivalent, each as "Menu ▸ Item" (SPEC.md MENU-2).
+  static func systemItems(in menu: NSMenu? = NSApp.mainMenu, under path: String = "")
+    -> [(name: String, shortcut: Shortcut)]
+  {
+    var found: [(name: String, shortcut: Shortcut)] = []
+    for item in menu?.items ?? [] where !item.isSeparatorItem {
+      let name = path.isEmpty ? item.title : "\(path) ▸ \(item.title)"
+      if let submenu = item.submenu {
+        found += systemItems(in: submenu, under: name)
+      } else if command(of: item) == nil, let shortcut = shortcut(of: item) {
+        found.append((name, shortcut))
+      }
+    }
+    return found
+  }
+
   private static func item(_ command: MenuCommand, _ shortcuts: MenuShortcuts) -> NSMenuItem {
     let item = NSMenuItem(title: command.title, action: action(for: command), keyEquivalent: "")
     item.representedObject = command.rawValue

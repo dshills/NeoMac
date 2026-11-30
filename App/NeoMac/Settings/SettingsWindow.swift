@@ -1,5 +1,6 @@
 import AppKit
 import NeoMacCore
+import NeoMacRender
 import SwiftUI
 
 /// The Settings window: SwiftUI panes in an AppKit window (SPEC.md SET-1, PLAT-3).
@@ -51,6 +52,14 @@ final class SettingsModel: ObservableObject {
         self.objectWillChange.send()
         set(self.settings, newValue)
       })
+  }
+
+  /// The saved font family, when it is not one the picker lists: one that has been
+  /// removed, or one set outside the Settings window that is not fixed-pitch.
+  var unlistedFontFamily: (name: String, isInstalled: Bool)? {
+    let saved = settings.fontFamily
+    guard !saved.isEmpty, !fontFamilies.contains(saved) else { return nil }
+    return (saved, FontSelection.isInstalled(saved))
   }
 
   /// The installed fixed-pitch font families.
@@ -120,6 +129,12 @@ private struct TextPane: View {
         "Font:", selection: model.binding({ $0.fontFamily }, { $0.fontFamily = $1 })
       ) {
         Text("System Monospaced").tag("")
+        // A saved family that has since been removed stays the selection, and is shown
+        // for what it is; windows use the system font meanwhile (SPEC.md FONT-1).
+        if let unlisted = model.unlistedFontFamily {
+          Text(unlisted.isInstalled ? unlisted.name : "\(unlisted.name) (not installed)")
+            .tag(unlisted.name)
+        }
         ForEach(model.fontFamilies, id: \.self) { Text($0).tag($0) }
       }
       Stepper(

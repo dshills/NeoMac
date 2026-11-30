@@ -107,6 +107,10 @@
           }
         }
         report.append("key equivalents: \(equivalents.joined(separator: " "))")
+        // The items macOS puts in the menu bar itself, whose chords cannot be given to
+        // one of NeoMac's (MENU-2). What they are depends on the macOS version.
+        let provided = MainMenu.systemItems().map { "\($0.name)=\($0.shortcut.display)" }
+        report.append("key equivalents of items macOS provides: \(provided)")
         if let copyItem {
           report.append("Copy enabled in normal mode: \(delegate.validateMenuItem(copyItem))")
         }

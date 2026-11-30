@@ -53,6 +53,11 @@ struct ShortcutsPane: View {
   /// Applies a change, or shows why it was rejected and leaves everything as it was.
   private func assign(_ shortcut: Shortcut?, to command: MenuCommand) {
     var shortcuts = model.settings.menuShortcuts
+    // A chord one of macOS's own menu items has is taken too (SPEC.md MENU-2).
+    if let shortcut, let taken = MainMenu.systemItems().first(where: { $0.shortcut == shortcut }) {
+      rejected = (command, "Already used by \(taken.name), which macOS provides.")
+      return
+    }
     do {
       try shortcuts.assign(shortcut, to: command)
       rejected = nil
