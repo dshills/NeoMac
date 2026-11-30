@@ -184,6 +184,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     }
     view.onMouse = { [weak self] input in self?.sendMouse(input) }
     view.onDrop = { [weak self] paths in self?.dropFiles(paths) }
+    view.acceptsDrop = { [weak self] in self?.state == .attached }
     cursor.onChange = { [weak self] display in self?.view.setCursorDisplay(display) }
 
     // Key handling and animation follow the settings, the keyboard layout and the

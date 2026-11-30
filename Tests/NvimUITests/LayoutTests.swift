@@ -353,3 +353,67 @@ private func names(_ rows: [[Cell]]) -> [String] {
   try screen.redraw(["win_viewport_margins", [9, nil, 1, 0, 0, 0]], ["flush", []])
   #expect(screen.output.logs == ["Ignored win_viewport_margins for unknown grid 9"])
 }
+
+// MARK: RPC-9: values no other rule covers are taken as they stand
+
+@Test func parametersNeoMacHasNoUseForAreNotExamined() throws {
+  // The float is placed by its screen row and column. The anchor may be a name the
+  // protocol does not have, and the window handle and anchor position of any type.
+  func placed(_ parameters: MsgPackValue) throws -> (WindowLayout?, [String]) {
+    var screen = try Screen(columns: 20, rows: 10)
+    try screen.redraw(["grid_resize", [2, 6, 2]], ["win_float_pos", parameters], ["flush", []])
+    return (screen.state.layouts[2], screen.output.logs)
+  }
+  let ordinary = try placed([2, nil, "NW", 1, 3.0, 4.0, true, 50, 1, 3, 4])
+  let oddAnchor = try placed([2, nil, "MIDDLE", 1, 3.0, 4.0, true, 50, 1, 3, 4])
+  let oddTypes = try placed([2, "window", 7, "grid", "three", [4], true, 50, 1, 3, 4])
+  #expect(ordinary.0 != nil)
+  #expect(oddAnchor.0 == ordinary.0)
+  #expect(oddTypes.0 == ordinary.0)
+  #expect(ordinary.1.isEmpty && oddAnchor.1.isEmpty && oddTypes.1.isEmpty)
+
+  // A parameter that is read keeps its type check (RPC-5): the screen row here.
+  #expect(throws: MsgPackError.unexpectedType(expected: "integer")) {
+    _ = try placed([2, nil, "NW", 1, 3.0, 4.0, true, 50, 1, "three", 4])
+  }
+}
+
+@Test func zindexAndTheSizeInWinPosAreTakenWhateverTheirValue() throws {
+  var screen = try Screen(columns: 20, rows: 10)
+  try screen.redraw(
+    ["grid_resize", [2, 6, 2]], ["win_pos", [2, nil, 1, 1, -5, 9999]],
+    ["grid_resize", [3, 6, 2]],
+    ["win_float_pos", [3, nil, "NW", 1, 0.0, 0.0, true, -7, -1, 0, 0]],
+    ["flush", []])
+  #expect(screen.output.logs.isEmpty)
+  // The grid is as large as its grid_resize made it.
+  #expect(screen.state.grid(2)?.width == 6)
+  #expect(screen.state.grid(2)?.height == 2)
+  #expect(screen.state.layouts[3]?.zindex == -7)
+}
+
+@Test func aScrollOfNothingOrOfTheWholeRegionOrMoreMovesNothing() throws {
+  var screen = try Screen(columns: 4, rows: 3)
+  try screen.redraw(
+    ["grid_line", [1, 0, 0, [["a"]]]], ["grid_line", [1, 1, 0, [["b"]]]],
+    ["grid_line", [1, 2, 0, [["c"]]]], ["flush", []])
+  for rows in [0, 3, -3, 400, -400] {
+    try screen.redraw(["grid_scroll", [1, 0, 3, 0, 4, .int(Int64(rows)), 0]], ["flush", []])
+    #expect(screen.text(row: 0).hasPrefix("a"))
+    #expect(screen.text(row: 1).hasPrefix("b"))
+    #expect(screen.text(row: 2).hasPrefix("c"))
+  }
+  #expect(screen.output.logs.isEmpty)
+  // The last parameter, `cols`, is not looked at: any value, or none.
+  try screen.redraw(["grid_scroll", [1, 0, 3, 0, 4, 1, "sideways"]], ["flush", []])
+  #expect(screen.text(row: 0).hasPrefix("b"))
+}
+
+@Test func anOptionValueOfTheWrongTypeIsIgnoredLikeAnOptionNeoMacDoesNotHandle() throws {
+  var screen = try Screen(columns: 4, rows: 1)
+  try screen.redraw(
+    ["option_set", ["linespace", 1.5]], ["option_set", ["linespace", "wide"]],
+    ["option_set", ["guifont", 12]], ["option_set", ["linespace", 2]], ["flush", []])
+  #expect(screen.output.events == [.optionChanged(.linespace(2))])
+  #expect(screen.output.logs.isEmpty)
+}

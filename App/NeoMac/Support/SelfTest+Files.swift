@@ -148,6 +148,7 @@
           "cli: the caller's environment",
           await evaluate("$NEOMAC_SELF_TEST_MARK", in: window) == "from-the-caller")
         check("cli: the file, made absolute", await evaluate("expand('%:p')", in: window) == one)
+        check("cli: a window attached to its server takes dropped files", window.view.acceptsDrop())
         check("cli: the tool is still waiting", run.process.isRunning)
         window.sendForSelfTest(":cq 3<CR>")
         let status = await run.status(within: 8)
@@ -213,6 +214,9 @@
           check(
             "limit: a server that exceeds a limit shows the failure sheet", window.state == .failed)
           check("limit: the tool waits while the sheet is up", run.process.isRunning)
+          check(
+            "limit: a window showing the failure sheet takes no dropped files",
+            !window.view.acceptsDrop())
           window.requestClose()
           let status = await run.status(within: 8)
           report.append(

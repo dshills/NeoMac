@@ -25,6 +25,9 @@ final class EditorView: NSView {
   var onMouse: ((MouseInput) -> Void)?
   /// Files dropped on the view from Finder, as paths, in the order given.
   var onDrop: (([String]) -> Void)?
+  /// Whether files may be dropped here now: only on a window attached to a server
+  /// (SPEC.md MOUSE-6). A drag over any other window is refused, not taken and dropped.
+  var acceptsDrop: () -> Bool = { false }
   /// Whether Neovim wants mouse button events (`mouse_on` / `mouse_off`).
   var mouseEnabled = false
   var mouse = MouseTracker()
