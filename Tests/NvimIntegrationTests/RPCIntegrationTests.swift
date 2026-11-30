@@ -283,3 +283,23 @@ func anEmbeddedNvimWhoseChannelClosesKeepsUnsavedChangesInASwapFile() async thro
     #expect(bytes.range(of: Data("words that were never saved".utf8)) != nil)
   }
 }
+
+// MARK: RPC-7 with a real server: a paste Neovim cancels
+
+@Test(.timeLimit(.minutes(1)))
+func aPasteNeovimCancelsIsAnsweredWithFalseAndNotWithAnError() async throws {
+  let (session, child) = try spawnEmbeddedNvim()
+  // The paste handler declines everything.
+  let decline = "_G.neomac_paste = vim.paste vim.paste = function() return false end"
+  _ = try await session.request("nvim_exec_lua", [.string(decline), []])
+  #expect(try await session.request("nvim_paste", ["declined text", true, -1]) == false)
+  #expect(try await session.request("nvim_eval", ["getline(1)"]) == "")
+
+  // With Neovim's own handler back, a paste is taken and answered with true.
+  _ = try await session.request("nvim_exec_lua", ["vim.paste = _G.neomac_paste", []])
+  #expect(try await session.request("nvim_paste", ["taken text", true, -1]) == true)
+  #expect(try await session.request("nvim_eval", ["getline(1)"]) == "taken text")
+
+  session.send("nvim_command", ["qa!"])
+  #expect(await child.waitForExit() == .exited(code: 0))
+}

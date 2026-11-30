@@ -35,6 +35,7 @@ Format: `- [ ] REQ-ID — what to do — what must be observed`
 
 - [ ] RPC-5 — Set `NvimPath` to a script that prints text to standard output — the failure sheet says "Invalid data received from Neovim".
 - [ ] RPC-7 — Shrink the window to its minimum and resize it quickly many times — no alert appears, the window does not close, and the grid matches the window when resizing stops.
+- [ ] RPC-7 — Run `:lua vim.paste = function() return false end`, copy some text in another app, and choose Edit ▸ Paste — nothing is inserted, no alert appears, and the window stays open. Typing still works.
 - [ ] RPC-8 — Set `NvimPath` to a script that writes a MessagePack array nested 65 levels deep (65 bytes `0x91`) — the failure sheet says "Neovim exceeded a NeoMac limit: nesting depth".
 
 ## grid model and UI events (SPEC section 7)
@@ -147,6 +148,7 @@ Format: `- [ ] REQ-ID — what to do — what must be observed`
 - [ ] DIST-2 — On the app copied out of the released disk image: `codesign --verify --deep --strict NeoMac.app`, `spctl --assess --type execute NeoMac.app` and `xcrun stapler validate NeoMac.app` all succeed; on a second Mac or a fresh user account it opens from Finder with no Gatekeeper warning beyond the first-launch confirmation, and `make verify-nvim`'s checks pass against it (BUND-2: LuaJIT compiles, a locally built parser loads).
 - [ ] DIST-3 — The release artifact is a disk image; mounting it shows `NeoMac.app`. `xcrun stapler validate NeoMac.dmg` succeeds.
 - [ ] DIST-4 — (after Sparkle is added) With automatic checks on and the last check more than 24 hours ago, launching makes one request for the appcast within a minute; with the last check an hour ago, none; NeoMac ▸ Check for Updates… makes one at once whatever the setting.
+- [ ] DIST-4 — (after Sparkle is added) Choose NeoMac ▸ Check for Updates… and, while it is checking or downloading, turn "Automatically check for updates" off in Settings — the check carries on to its result. Leave the app running past 24 hours, or set the clock forward — no request for the appcast is made.
 - [ ] DIST-5 — With automatic checks off, a network capture (for example Little Snitch or `nettop -p <pid>`) during 10 minutes of editing shows no connection from the NeoMac process.
 - [ ] DIST-6 — (after Sparkle is added) With the network off, launching shows no alert and Check for Updates… shows Sparkle's error. An update archive altered after signing is refused. With three windows of which the second has unsaved changes, choosing to install and then cancelling Neovim's prompt in the second leaves the old version running with the second and third windows open.
 

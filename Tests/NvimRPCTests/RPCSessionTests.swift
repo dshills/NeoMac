@@ -384,3 +384,45 @@ func aMalformedFrameClosesTheSessionAsInvalidData(frame: MsgPackValue) async {
   try await Task.sleep(for: .milliseconds(50))
   #expect(!late.value)
 }
+
+// MARK: RPC-5: a message cut short is not invalid data
+
+@Test func aMessageCutShortByTheEndOfTheStreamIsAnOrdinaryClose() async throws {
+  let harness = Harness()
+  harness.session.start()
+  let result = Task { [session = harness.session] in try await session.request("pending") }
+  _ = try await harness.id(for: "pending")
+
+  // A whole notification, then the start of the response and no more of it.
+  harness.transport.deliver([2, "whole", [1]])
+  let partial: [UInt8] = [0x94, 0x01]
+  harness.transport.deliver(partial)
+  harness.transport.deliverEndOfStream()
+
+  await #expect(throws: RPCSessionError.closed(.eof)) { try await result.value }
+  #expect(await harness.closed())
+  #expect(harness.closeReasons.value == [.eof])
+  // What arrived whole was acted on; the half message was not, and resolved nothing.
+  #expect(harness.notifications.value == [["whole", [1]]])
+}
+
+// MARK: RPC-7: a result of false is not a failure
+
+@Test func anUnawaitedRequestAnsweredWithFalseIsSilentAndIsNotSentAgain() async throws {
+  // nvim_paste answers false when Neovim cancelled the paste.
+  let harness = Harness()
+  harness.session.start()
+  harness.session.send("nvim_paste", ["text", true, -1])
+  let pasteID = try await harness.id(for: "nvim_paste")
+  harness.transport.deliver([1, pasteID, nil, false])
+
+  let marker = Task { [session = harness.session] in try await session.request("marker") }
+  let markerID = try await harness.id(for: "marker")
+  harness.transport.deliver([1, markerID, nil, nil])
+  #expect(try await marker.value == nil)
+  #expect(harness.logs.value.isEmpty)
+  #expect(harness.closeReasons.value.isEmpty)
+  let methods = harness.transport.writtenMessages.compactMap { $0.arrayValue?[2].stringValue }
+  #expect(methods == ["nvim_paste", "marker"])
+  harness.session.close()
+}
