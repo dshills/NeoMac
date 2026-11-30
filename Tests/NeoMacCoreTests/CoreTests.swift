@@ -309,3 +309,24 @@ private final class Counter: @unchecked Sendable {
   #expect(Percentile.value(0.95, of: [Int]()) == nil)
   #expect(Percentile.value(0.0, of: [3, 1, 2]) == 1)
 }
+
+@Test func aWindowTooSmallForTheMinimumGridIsMadeJustLargeEnough() {
+  // FONT-6, WIN-4: the size is kept, except where 20 by 4 cells no longer fit it.
+  #expect(GridSize.minimumContentSize(cellWidth: 8, cellHeight: 16) == (160, 64))
+  #expect(GridSize.minimumContentSize(cellWidth: 7.5, cellHeight: 15.5) == (150, 62))
+  #expect(GridSize.minimumContentSize(cellWidth: 8.02, cellHeight: 16.26) == (161, 66))
+
+  // Large enough already: unchanged.
+  #expect(GridSize.contentSize(keeping: (960, 640), cellWidth: 8, cellHeight: 16) == (960, 640))
+  #expect(GridSize.contentSize(keeping: (160, 64), cellWidth: 8, cellHeight: 16) == (160, 64))
+  // Too narrow only, too short only, and both: each dimension on its own.
+  #expect(GridSize.contentSize(keeping: (160, 640), cellWidth: 20, cellHeight: 40) == (400, 640))
+  #expect(GridSize.contentSize(keeping: (960, 64), cellWidth: 20, cellHeight: 40) == (960, 160))
+  #expect(GridSize.contentSize(keeping: (160, 64), cellWidth: 20, cellHeight: 40) == (400, 160))
+  // What is then asked of Neovim fits exactly.
+  let grown = GridSize.contentSize(keeping: (160, 64), cellWidth: 20, cellHeight: 40)
+  #expect(
+    GridSize.fitting(
+      contentWidth: Int(grown.width), contentHeight: Int(grown.height), cellWidth: 20,
+      cellHeight: 40) == (20, 4))
+}

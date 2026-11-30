@@ -52,6 +52,25 @@ public enum GridSize {
   public static let minimumColumns = 20
   public static let minimumRows = 4
 
+  /// The smallest content size, in points, that shows 20 by 4 cells of the given size.
+  public static func minimumContentSize(cellWidth: Double, cellHeight: Double) -> (
+    width: Double, height: Double
+  ) {
+    (
+      (cellWidth * Double(minimumColumns)).rounded(.up),
+      (cellHeight * Double(minimumRows)).rounded(.up)
+    )
+  }
+
+  /// The content size of a window whose cells have changed size (SPEC.md FONT-6): the
+  /// size it has, made larger in each dimension only where 20 by 4 cells no longer fit.
+  public static func contentSize(
+    keeping current: (width: Double, height: Double), cellWidth: Double, cellHeight: Double
+  ) -> (width: Double, height: Double) {
+    let minimum = minimumContentSize(cellWidth: cellWidth, cellHeight: cellHeight)
+    return (max(current.width, minimum.width), max(current.height, minimum.height))
+  }
+
   /// The whole number of columns and rows that fit `content`, never fewer than 20 by 4.
   public static func fitting(
     contentWidth: Int, contentHeight: Int, cellWidth: Int, cellHeight: Int

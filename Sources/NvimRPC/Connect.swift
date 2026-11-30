@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import MsgPack
 
 /// Where a Neovim server listens.
 public enum ServerAddress: Equatable, Sendable {
@@ -262,6 +263,33 @@ public func connect(
 ) async throws -> FDTransport {
   try await raceConnect(timeout: timeout, retryInterval: retryInterval) { remaining in
     try connectBlocking(to: address, timeout: remaining)
+  }
+}
+
+/// Tells the server at `address` to quit, without attaching a UI to it.
+///
+/// For the server Neovim starts on `:restart` when the window it was started for has
+/// closed before connecting to it: it is NeoMac's to stop (an owned server), and left alone
+/// it would run for ever with nobody attached (SPEC.md PROC-6, PROC-13). Nothing can be
+/// unsaved in it yet, so it is told `qall!`, as a window closed while attaching does.
+///
+/// - Returns: whether the request was written. The server's answer is not waited for:
+///   quitting closes the connection, which is all the answer there is.
+@discardableResult
+public func quitServer(
+  at address: ServerAddress, timeout: Duration = .seconds(5),
+  retryInterval: Duration = .milliseconds(50)
+) async -> Bool {
+  guard
+    let transport = try? await connect(to: address, timeout: timeout, retryInterval: retryInterval)
+  else { return false }
+  defer { transport.close() }
+  let request: MsgPackValue = [0, 0, "nvim_command", ["qall!"]]
+  do {
+    try transport.write(MsgPackEncoder.encode(request))
+    return true
+  } catch {
+    return false
   }
 }
 

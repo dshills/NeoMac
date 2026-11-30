@@ -36,6 +36,8 @@ final class EditorView: NSView {
   var linkFailed: () -> Void = { NSSound.beep() }
   /// Called when the number of whole cells that fit the view changes.
   var onGridSizeChange: ((_ columns: Int, _ rows: Int) -> Void)?
+  /// Called when the view has taken up a new backing scale, and with it a new cell size.
+  var onScaleChange: (() -> Void)?
 
   /// The current mode's name, for key translation. Changed through `modeChanged(to:)`.
   private(set) var modeName = "normal"
@@ -202,6 +204,9 @@ final class EditorView: NSView {
     if scale != renderer.scale {
       // Glyphs are rasterized again at the new scale before the next frame (REND-15).
       renderer.setScale(scale)
+      // The window may now be too small for 20 by 4 cells, which is its controller's
+      // to put right.
+      onScaleChange?()
     }
     metalLayer.contentsScale = scale
     let size = CGSize(

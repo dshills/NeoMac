@@ -166,6 +166,13 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     view.onGridSizeChange = { [weak self] columns, rows in
       self?.gridSizeChanged(columns: columns, rows: rows)
     }
+    // On a display with another scale a cell is a whole number of that display's pixels,
+    // so its size in points may have changed (SPEC.md REND-2).
+    // The view says so while AppKit is still moving the window between displays: the
+    // window is resized, if it has to be, once that is over.
+    view.onScaleChange = { [weak self] in
+      DispatchQueue.main.async { MainActor.assumeIsolated { self?.cellSizeChanged() } }
+    }
     view.onMouse = { [weak self] input in self?.sendMouse(input) }
     view.onDrop = { [weak self] paths in self?.dropFiles(paths) }
     cursor.onChange = { [weak self] display in self?.view.setCursorDisplay(display) }
@@ -195,9 +202,29 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
   /// The window cannot be made smaller than 20 by 4 cells (SPEC.md WIN-4).
   private func updateMinimumSize() {
     let cell = view.cellSize
-    window.contentMinSize = NSSize(
-      width: (cell.width * CGFloat(GridSize.minimumColumns)).rounded(.up),
-      height: (cell.height * CGFloat(GridSize.minimumRows)).rounded(.up))
+    let minimum = GridSize.minimumContentSize(
+      cellWidth: Double(cell.width), cellHeight: Double(cell.height))
+    window.contentMinSize = NSSize(width: minimum.width, height: minimum.height)
+  }
+
+  /// The cells have changed size (a font, a size, `linespace`, or the display's scale).
+  /// The window keeps its size, unless 20 by 4 cells no longer fit it: then it is made
+  /// larger, as little as will do, with its top-left corner where it was (SPEC.md
+  /// FONT-6, WIN-4). AppKit applies a minimum size only when the user next resizes.
+  private func cellSizeChanged() {
+    updateMinimumSize()
+    // A window in full screen has the size of its screen and is left at it.
+    guard !window.styleMask.contains(.fullScreen) else { return }
+    let cell = view.cellSize
+    let current = window.contentRect(forFrameRect: window.frame).size
+    let wanted = GridSize.contentSize(
+      keeping: (Double(current.width), Double(current.height)),
+      cellWidth: Double(cell.width), cellHeight: Double(cell.height))
+    let size = NSSize(width: wanted.width, height: wanted.height)
+    guard size != current else { return }
+    var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+    frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+    window.setFrame(frame, display: true)
   }
 
   // MARK: - Fonts
@@ -211,7 +238,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       // The window keeps its size in points; the view reports the new number of cells
       // that fit, which goes to Neovim as a resize.
       view.setFont(fonts.fontSet, linespace: fonts.linespace)
-      updateMinimumSize()
+      cellSizeChanged()
     case .unavailable(let message):
       // One Neovim message naming the fonts; the font in use stays.
       session?.rpc.send("nvim_echo", [[[.string(message), "WarningMsg"]], true, [:]])
@@ -743,7 +770,13 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
       terminateServer()
       finishClosing()
     case .handingOver:
-      // Attached to no server: the window closes at once (SPEC.md PROC-13).
+      // Attached to no server: the window closes at once (SPEC.md PROC-13). The server
+      // Neovim started on `:restart` for this window is still NeoMac's to stop when the
+      // one it replaced was, and nothing else ever would: it is told to quit once it can
+      // be reached. A server that is not owned is left running.
+      if serverIsFresh, tracker.endpoint.owned, let address = serverAddress {
+        Task.detached { await quitServer(at: address) }
+      }
       finishClosing()
     case .failed:
       // The failure sheet is up. Dismissing it is its Close button: the window closes.

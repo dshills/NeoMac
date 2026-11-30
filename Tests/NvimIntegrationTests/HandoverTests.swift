@@ -103,6 +103,31 @@ func restartIsFollowedToTheNewServer(multigrid: Bool) async throws {
 }
 
 @Test(.timeLimit(.minutes(1)))
+func theServerARestartStartedIsToldToQuitWhenItsWindowHasGone() async throws {
+  // PROC-6, PROC-13: the window closes between the old channel closing and the new
+  // connection. The new server is owned, and nothing else would ever stop it.
+  let nvim = try await AttachedNvim.start()
+  nvim.session.rpc.send("nvim_command", ["restart! +qall!"])
+  let events = EventReader(nvim.session)
+  let text = try #require(await events.restartAddress(), "no restart event arrived")
+  #expect(await events.closeReason() == .eof)
+  let address = parseAddress(text).normalized()
+
+  #expect(await quitServer(at: address))
+  // It has gone: nothing listens at its address any more.
+  let gone = await eventually(timeout: .seconds(10)) {
+    guard let transport = try? connectBlocking(to: address, timeout: .milliseconds(200)) else {
+      return true
+    }
+    transport.close()
+    return false
+  }
+  #expect(gone)
+  // And asking again finds nothing to ask.
+  #expect(await quitServer(at: address, timeout: .milliseconds(300)) == false)
+}
+
+@Test(.timeLimit(.minutes(1)))
 func connectIsFollowedToTheOtherServerAndTheFirstIsLeftAlone() async throws {
   let path = "/tmp/neomac-test-\(getpid())-\(UUID().uuidString.prefix(8)).sock"
   defer { unlink(path) }
