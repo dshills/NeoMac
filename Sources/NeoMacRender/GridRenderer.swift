@@ -688,7 +688,9 @@ public final class GridRenderer {
 
     var col = cursor.col
     for (index, character) in markedText.text.enumerated() {
-      let text = String(character)
+      // A line break, a tab or any other control character is a blank cell: there is one
+      // row to draw on, and no glyph to draw for it.
+      let text = MarkedText.isBlank(character) ? " " : String(character)
       let cells = MarkedText.cellWidth(of: character)
       guard col + cells <= grid.width else { break }
       let left = Float(col) * cellWidth

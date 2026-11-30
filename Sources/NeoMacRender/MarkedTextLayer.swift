@@ -31,6 +31,13 @@ extension MarkedText {
     0x20000...0x3fffd,  // CJK extensions B and beyond
   ]
 
+  /// Whether a character being composed is drawn as a blank cell: a line break, a tab or
+  /// any other control character (SPEC.md IME-2).
+  public static func isBlank(_ character: Character) -> Bool {
+    character.isNewline
+      || character.unicodeScalars.allSatisfy { $0.properties.generalCategory == .control }
+  }
+
   /// How many cells a character being composed takes: two for a wide character or an
   /// emoji, one otherwise. Marked text is not on Neovim's screen, so NeoMac has to decide
   /// this itself; it follows the same rule Neovim will apply once the text is committed.

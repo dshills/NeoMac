@@ -815,6 +815,27 @@ struct MarkedTextRenderTests {
     }
   }
 
+  @Test func aLineBreakOrATabInMarkedTextIsOneBlankCell() throws {
+    // IME-2: one row to draw on, so a control character is a cell with nothing in it.
+    let stage = try Stage(columns: 10, rows: 2)
+    stage.renderer.markedText = MarkedText(text: "a b")
+    let spaced = try stage.render(try snapshot())
+    for text in ["a\nb", "a\tb", "a\r\nb", "a\u{1b}b"] {
+      stage.renderer.markedText = MarkedText(text: text)
+      let image = try stage.render(try snapshot())
+      #expect(image == spaced, "\(text.debugDescription)")
+    }
+    for col in 2...4 {
+      #expect(underlineRows(spaced, stage, col: col) == [stage.metrics.underlineTop])
+    }
+    #expect(underlineRows(spaced, stage, col: 5).isEmpty)
+    #expect(MarkedText.cellWidth(of: "\n") == 1)
+    #expect(MarkedText.cellWidth(of: "\t") == 1)
+    #expect(MarkedText.isBlank("\r\n"))
+    #expect(!MarkedText.isBlank("a"))
+    #expect(!MarkedText.isBlank(" "))
+  }
+
   @Test func theCursorIsNotDrawnUnderMarkedText() throws {
     let stage = try Stage(columns: 10, rows: 2)
     let withCursor = try stage.render(try snapshot())
