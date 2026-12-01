@@ -1,6 +1,7 @@
 import CoreText
-import NeoMacRender
 import Testing
+
+@testable import NeoMacRender
 
 @Test func theDefaultFontIsTheSystemMonospacedFontAtThirteenPoints() {
   let fonts = FontSet.systemMonospaced()
@@ -35,6 +36,34 @@ import Testing
   let menlo = try #require(FontSet(family: "Menlo", size: 12))
   #expect(menlo.missingFaces.isEmpty)
   #expect(FontSet(family: "menlo", size: 12) != nil)
+}
+
+@Test func boldItalicInAFamilyWithoutThatFaceUsesTheBoldFaceSlantedBeforeTheItalicFace() {
+  // REND-5. With a bold face, that face slanted: weight and slope both show.
+  #expect(FontFace.boldItalicStandIn(hasBold: true, hasItalic: true) == (.bold, true))
+  #expect(FontFace.boldItalicStandIn(hasBold: true, hasItalic: false) == (.bold, true))
+  // With only an italic face, that face as it is: bold is not synthesized.
+  #expect(FontFace.boldItalicStandIn(hasBold: false, hasItalic: true) == (.italic, false))
+  // With neither, the regular face slanted, as for italic.
+  #expect(FontFace.boldItalicStandIn(hasBold: false, hasItalic: false) == (.regular, true))
+}
+
+// PT Mono ships with macOS in two faces, regular and bold. Where it is not installed the
+// test is skipped and says so; the rule itself is checked above.
+@Test(.enabled(if: FontSet(family: "PT Mono", size: 12) != nil, "PT Mono is not installed"))
+func aFamilyWithBoldAndNoItalicDrawsBoldItalicWithItsBoldFaceSlanted() throws {
+  let mono = try #require(FontSet(family: "PT Mono", size: 12))
+  try #require(mono.missingFaces == [.italic, .boldItalic])
+  #expect(CTFontGetSymbolicTraits(mono.font(.bold)).contains(.traitBold))
+  #expect(CFEqual(mono.font(.boldItalic), mono.font(.bold)))
+  #expect(mono.needsSyntheticSlant(.boldItalic))
+  #expect(CFEqual(mono.font(.italic), mono.font(.regular)))
+  #expect(mono.needsSyntheticSlant(.italic))
+  #expect(!mono.needsSyntheticSlant(.bold))
+  // Asked for in italic as a whole (FONT-2), every face is slanted and bold stays bold.
+  let slanted = mono.emphasized(bold: false, italic: true)
+  #expect(CFEqual(slanted.font(.bold), mono.font(.bold)))
+  #expect(slanted.needsSyntheticSlant(.bold) && slanted.needsSyntheticSlant(.regular))
 }
 
 @Test func aFamilyThatIsNotInstalledIsNotFound() {

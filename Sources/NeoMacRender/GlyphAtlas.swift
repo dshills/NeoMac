@@ -80,7 +80,13 @@ final class GlyphAtlas {
   }
 
   let limits: GlyphAtlasLimits
-  private let device: MTLDevice
+  /// Where a page's texture comes from: the device, except in tests of a device that has
+  /// none to give.
+  var makeTexture: (MTLTextureDescriptor) -> MTLTexture?
+  /// Set when a page could not be made. The frame being built cannot be drawn in full,
+  /// so nothing more is asked of the atlas until the renderer has taken note
+  /// (SPEC.md REND-17).
+  private var textureFailed = false
   private(set) var pages: [Page] = []
   /// A nil value records a glyph with nothing to draw.
   private var entries: [GlyphKey: AtlasEntry?] = [:]
@@ -90,9 +96,17 @@ final class GlyphAtlas {
   private(set) var rasterizeCount = 0
   private(set) var resetCount = 0
 
-  init(device: MTLDevice, limits: GlyphAtlasLimits) {
-    self.device = device
+  init(limits: GlyphAtlasLimits, makeTexture: @escaping (MTLTextureDescriptor) -> MTLTexture?) {
     self.limits = limits
+    self.makeTexture = makeTexture
+  }
+
+  /// Whether a page could not be made since this was last asked. When it could not, the
+  /// atlas starts again from nothing at the next frame, which also gives back what it
+  /// held.
+  func takeTextureFailure() -> Bool {
+    defer { textureFailed = false }
+    return textureFailed
   }
 
   /// The number of pages of each kind that count against the limits.
@@ -113,9 +127,13 @@ final class GlyphAtlas {
   /// Returns where `key`'s glyph is, rasterizing and storing it on first use.
   func entry(for key: GlyphKey, rasterize: () -> GlyphBitmap?) -> AtlasEntry? {
     if let known = entries[key] { return known }
+    // The frame is not going to be drawn: no work for it.
+    if textureFailed { return nil }
     rasterizeCount += 1
     guard let bitmap = rasterize(), let entry = store(bitmap) else {
-      entries[key] = .some(nil)
+      // A glyph with nothing to draw is remembered as such. One that found no page is
+      // not: it is wanted again when the frame is.
+      if !textureFailed { entries[key] = .some(nil) }
       return nil
     }
     entries[key] = entry
@@ -156,7 +174,12 @@ final class GlyphAtlas {
       let allowed = bitmap.isColor ? limits.maxColorPages : limits.maxCoveragePages
       let isOverflow = used >= allowed
       if isOverflow { needsReset = true }
-      guard let page = makePage(isColor: bitmap.isColor, isOverflow: isOverflow),
+      guard let page = makePage(isColor: bitmap.isColor, isOverflow: isOverflow) else {
+        textureFailed = true
+        needsReset = true
+        return nil
+      }
+      guard
         let origin = page.allocate(width: width, height: height, pageSize: limits.pageSize)
       else { return nil }
       pages.append(page)
@@ -180,7 +203,7 @@ final class GlyphAtlas {
       height: limits.pageSize, mipmapped: false)
     descriptor.usage = .shaderRead
     descriptor.storageMode = .shared
-    guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
+    guard let texture = makeTexture(descriptor) else { return nil }
     // New textures are not guaranteed to be zeroed, and the padding between glyphs must be.
     let bytesPerRow = limits.pageSize * (isColor ? 4 : 1)
     let zeros = [UInt8](repeating: 0, count: bytesPerRow * limits.pageSize)

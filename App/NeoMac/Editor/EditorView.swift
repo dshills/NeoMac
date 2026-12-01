@@ -62,6 +62,8 @@ final class EditorView: NSView {
 
   private let metalLayer = CAMetalLayer()
   private var displayLink: CADisplayLink?
+  private static let log = Logger(subsystem: "com.dshills.neomac", category: "view")
+  private var lastFrameFailureLogged: CFTimeInterval = -.infinity
   private var gridSize: (columns: Int, rows: Int) = (0, 0)
   private let layout = UCKeyLayoutTranslator()
 
@@ -271,9 +273,14 @@ final class EditorView: NSView {
   private func drawForLiveResize() {
     guard hasFrameToDraw, metalLayer.drawableSize.width >= 1,
       let drawable = metalLayer.nextDrawable(),
-      let commandBuffer = renderer.makeCommandBuffer()
-    else { return }
-    renderer.encode(into: drawable.texture, commandBuffer: commandBuffer)
+      let commandBuffer = renderer.makeCommandBuffer(),
+      renderer.encode(into: drawable.texture, commandBuffer: commandBuffer)
+    else {
+      // SPEC.md REND-17: nothing is presented, and the display link tries again.
+      displayLink?.isPaused = false
+      return
+    }
+    watchForFailure(of: commandBuffer)
     commandBuffer.commit()
     commandBuffer.waitUntilScheduled()
     drawable.present()
@@ -392,7 +399,13 @@ final class EditorView: NSView {
     // refresh this, not the drawing, is where the time goes.
     PerfLog.shared?.record(
       "DrawableWait", UptimeClock.nanoseconds(fromSeconds: CACurrentMediaTime() - began))
-    renderer.encode(into: drawable.texture, commandBuffer: commandBuffer)
+    guard renderer.encode(into: drawable.texture, commandBuffer: commandBuffer) else {
+      // The frame could not be made. Nothing is presented, so the window keeps what it
+      // shows, and the display link tries again (SPEC.md REND-17).
+      displayLink?.isPaused = false
+      return
+    }
+    watchForFailure(of: commandBuffer)
     // A paced frame counts from when it began; one drawn at once from now, so that the
     // next keeps a whole refresh interval's distance from the end of this one.
     lastDrawTime = refresh == nil ? CACurrentMediaTime() : began
@@ -456,6 +469,29 @@ final class EditorView: NSView {
     let cost = CACurrentMediaTime() - began
     if !Self.hasFixedMargin { pacer.drew(taking: cost) }
     PerfLog.shared?.record("DrawDuration", UptimeClock.nanoseconds(fromSeconds: cost))
+  }
+
+  /// Has a frame the system reports it could not carry out drawn again: what reached
+  /// the window may not be what was meant (SPEC.md REND-17).
+  private func watchForFailure(of commandBuffer: MTLCommandBuffer) {
+    commandBuffer.addCompletedHandler { [weak self] buffer in
+      guard buffer.status == .error else { return }
+      let reason = buffer.error.map { "\($0)" } ?? "no reason given"
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          // A failure that lasts comes round at every refresh; the log hears of it once
+          // a second.
+          let now = CACurrentMediaTime()
+          if now - self.lastFrameFailureLogged >= 1 {
+            self.lastFrameFailureLogged = now
+            Self.log.error("A frame failed and is drawn again: \(reason, privacy: .public)")
+          }
+          self.renderer.setNeedsDisplay()
+          self.displayLink?.isPaused = false
+        }
+      }
+    }
   }
 
   // MARK: - Keyboard

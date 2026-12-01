@@ -16,6 +16,16 @@ public enum FontFace: Int, Sendable, CaseIterable {
 
   var isBold: Bool { self == .bold || self == .boldItalic }
   var isItalic: Bool { self == .italic || self == .boldItalic }
+
+  /// What bold italic text is drawn with in a family that has no bold italic face
+  /// (SPEC.md REND-5): the bold face with a synthetic slant when the family has one, so
+  /// that both the weight and the slope show; otherwise the italic face as it is; and
+  /// with neither, the regular face with a synthetic slant.
+  static func boldItalicStandIn(hasBold: Bool, hasItalic: Bool) -> (face: FontFace, slanted: Bool) {
+    if hasBold { return (.bold, true) }
+    if hasItalic { return (.italic, false) }
+    return (.regular, true)
+  }
 }
 
 /// The fonts for one family at one size: a font for each face, and a record of which faces
@@ -98,10 +108,18 @@ public struct FontSet {
     familyName = CTFontCopyFamilyName(regular) as String
     size = CTFontGetSize(regular)
     missingFaces = missing
-    // Bold-italic falls back to whichever of its two parts exists, slanted if that part
-    // is not itself italic.
-    fonts = [regular, bold ?? regular, italic ?? regular, boldItalic ?? bold ?? italic ?? regular]
-    slanted = [false, false, italic == nil, boldItalic == nil && (bold != nil || italic == nil)]
+    var all = [regular, bold ?? regular, italic ?? regular]
+    var slants = [false, false, italic == nil]
+    if let boldItalic {
+      all.append(boldItalic)
+      slants.append(false)
+    } else {
+      let standIn = FontFace.boldItalicStandIn(hasBold: bold != nil, hasItalic: italic != nil)
+      all.append(all[standIn.face.rawValue])
+      slants.append(standIn.slanted)
+    }
+    fonts = all
+    slanted = slants
   }
 
   /// The font to draw `face` with, at the set's size in points.

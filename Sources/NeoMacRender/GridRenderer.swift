@@ -102,6 +102,13 @@ public final class GridRenderer {
   private var atlas: GlyphAtlas
   private var shaper: Shaper
 
+  /// Where a frame's quads and the atlas's pages are allocated: the device. Replaced in
+  /// tests of a device that has none to give (SPEC.md REND-17).
+  var makeBuffer: (UnsafeRawBufferPointer) -> MTLBuffer?
+  var makeAtlasTexture: (MTLTextureDescriptor) -> MTLTexture? {
+    didSet { atlas.makeTexture = makeAtlasTexture }
+  }
+
   private var snapshot: FrameSnapshot?
   private var basis: CacheBasis?
   private var gridCaches: [Int: GridCache] = [:]
@@ -211,8 +218,16 @@ public final class GridRenderer {
     }
     self.placeholder = placeholder
 
+    makeBuffer = { bytes in
+      device.makeBuffer(bytes: bytes.baseAddress!, length: bytes.count, options: .storageModeShared)
+    }
+    let makeAtlasTexture = { (descriptor: MTLTextureDescriptor) in
+      device.makeTexture(descriptor: descriptor)
+    }
+    self.makeAtlasTexture = makeAtlasTexture
+
     metrics = CellMetrics(fontSet: fontSet, linespace: linespace, scale: scale)
-    atlas = GlyphAtlas(device: device, limits: atlasLimits)
+    atlas = GlyphAtlas(limits: atlasLimits, makeTexture: makeAtlasTexture)
     shaper = Shaper(pixelFonts: Self.pixelFonts(fontSet, scale: scale))
   }
 
@@ -253,7 +268,7 @@ public final class GridRenderer {
 
   private func rebuildFontState() {
     metrics = CellMetrics(fontSet: fontSet, linespace: linespace, scale: scale)
-    atlas = GlyphAtlas(device: device, limits: atlasLimits)
+    atlas = GlyphAtlas(limits: atlasLimits, makeTexture: makeAtlasTexture)
     shaper = Shaper(pixelFonts: Self.pixelFonts(fontSet, scale: scale))
     gridCaches.removeAll()
     needsDisplay = true
@@ -291,17 +306,26 @@ public final class GridRenderer {
     return draw(into: target)
   }
 
-  /// Draws the current snapshot into `target` and returns the committed command buffer.
+  /// Draws the current snapshot into `target` and returns the committed command buffer,
+  /// or nil when the frame could not be drawn, in which case `target` is left as it was.
   @discardableResult
   public func draw(into target: MTLTexture) -> MTLCommandBuffer? {
-    guard let commandBuffer = queue.makeCommandBuffer() else { return nil }
-    encode(into: target, commandBuffer: commandBuffer)
+    guard let commandBuffer = queue.makeCommandBuffer() else {
+      needsDisplay = true
+      return nil
+    }
+    guard encode(into: target, commandBuffer: commandBuffer) else { return nil }
     commandBuffer.commit()
     return commandBuffer
   }
 
   /// Encodes the frame for the current snapshot. The caller presents and commits.
-  public func encode(into target: MTLTexture, commandBuffer: MTLCommandBuffer) {
+  ///
+  /// Returns false when the frame could not be encoded in full, because a glyph texture,
+  /// the frame's buffer or its render pass could not be made. Nothing has then been drawn
+  /// into `target`, the caller must not present it, and the frame is still wanted:
+  /// `needsDisplay` stays true (SPEC.md REND-17).
+  public func encode(into target: MTLTexture, commandBuffer: MTLCommandBuffer) -> Bool {
     needsDisplay = false
     rowsRebuiltInLastDraw = 0
     scrolledOutRowsBuiltInLastDraw = 0
@@ -317,6 +341,9 @@ public final class GridRenderer {
 
     // Step one: bring every row up to date. This is where glyphs are requested.
     let grids = snapshot.map(prepare) ?? []
+    // A page the atlas could not make leaves glyphs out. Rather than show a frame with
+    // holes in its text, the frame is given up; the next one starts the atlas afresh.
+    if atlas.takeTextureFailure() { return frameFailed() }
 
     // Step two: one buffer of quads, then the draw calls.
     struct Batch {
@@ -357,14 +384,18 @@ public final class GridRenderer {
     // While a scroll is being animated the next frame is wanted too (SPEC.md REND-12).
     if isAnimating { needsDisplay = true }
 
-    guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+    // The buffer comes before the pass: once the pass exists the target is cleared.
+    var buffer: MTLBuffer?
+    if !quads.isEmpty {
+      buffer = quads.withUnsafeBytes(makeBuffer)
+      if buffer == nil { return frameFailed() }
+    }
+    guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
+      return frameFailed()
+    }
     defer { encoder.endEncoding() }
-    guard !quads.isEmpty,
-      let buffer = quads.withUnsafeBytes({ bytes in
-        device.makeBuffer(
-          bytes: bytes.baseAddress!, length: bytes.count, options: .storageModeShared)
-      })
-    else { return }
+    // With no quads the frame is the clear colour alone.
+    guard let buffer else { return true }
 
     encoder.setRenderPipelineState(pipeline)
     encoder.setFragmentSamplerState(sampler, index: 0)
@@ -381,6 +412,13 @@ public final class GridRenderer {
       encoder.drawPrimitives(
         type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: batch.count)
     }
+    return true
+  }
+
+  /// A frame that could not be encoded is still owed.
+  private func frameFailed() -> Bool {
+    needsDisplay = true
+    return false
   }
 
   // MARK: - Building

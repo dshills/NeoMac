@@ -135,6 +135,31 @@ func versionIsRecognised(flag: String) {
   #expect(CLICommand.parse(["--server", "-h", "--help"]) == .help)
 }
 
+@Test func theSeparatorRightAfterServerIsItsAddressAndNotTheSeparator() {
+  // The word after --server is its address whatever it looks like: `--` too.
+  #expect(CLICommand.parse(["--server", "--"]) == .connect(address: "--"))
+  // So what follows is still before any separator, and is read as options and files are.
+  #expect(CLICommand.parse(["--server", "--", "--help"]) == .help)
+  #expect(CLICommand.parse(["--server", "--", "-V"]) == .version)
+  #expect(
+    CLICommand.parse(["--server", "--", "file"])
+      == .usageError("--server cannot be combined with files"))
+  #expect(CLICommand.parse(["--server", "--", "--bogus"]) == .usageError("unknown option --bogus"))
+  // A second `--` is the separator.
+  #expect(
+    CLICommand.parse(["--server", "--", "--"])
+      == .usageError("--server cannot be combined with --"))
+  #expect(
+    CLICommand.parse(["--server", "--", "--", "--help"])
+      == .usageError("--server cannot be combined with --"))
+  // The one-word form has no such reading to settle.
+  #expect(CLICommand.parse(["--server=--"]) == .connect(address: "--"))
+  // And a separator before --server makes --server Neovim's.
+  #expect(
+    CLICommand.parse(["--", "--server", "/tmp/a"])
+      == .open(files: [], wait: false, nvimArguments: ["--server", "/tmp/a"]))
+}
+
 // MARK: CLI-8: an option given more than once
 
 @Test func theLastServerOptionSuppliesTheAddress() {

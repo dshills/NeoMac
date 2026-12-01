@@ -397,3 +397,43 @@ private func allRows(_ screen: Screen) -> [String] {
   #expect(snapshot.mode == nil)
   #expect(snapshot.modeName == "e")
 }
+
+// MARK: REND-3: one underline style to a highlight
+
+/// One `hl_attr_define` batch as it stands on the wire, with the attribute map's keys in
+/// the order given: a map written as a value has no order of its own.
+private func defineHighlight(_ id: UInt8, _ attributes: [(String, Bool)]) -> [UInt8] {
+  // The one-byte headers hold a string of up to 31 bytes and a map of up to 15 pairs.
+  precondition(attributes.count < 16 && attributes.allSatisfy { $0.0.utf8.count < 32 })
+  func string(_ text: String) -> [UInt8] { [0xa0 | UInt8(text.utf8.count)] + Array(text.utf8) }
+  var bytes: [UInt8] = [0x92] + string("hl_attr_define") + [0x94, id]
+  bytes.append(0x80 | UInt8(attributes.count))
+  for (key, value) in attributes { bytes += string(key) + [value ? 0xc3 : 0xc2] }
+  return bytes + [0x80, 0x90]
+}
+
+@Test func ofSeveralUnderlineStylesOnOneHighlightTheLastOneGivenAsTrueIsTheStyle() throws {
+  var screen = Screen()
+  // Neovim gives at most one. Given several, the last that is true counts, and one given
+  // as false changes nothing wherever it stands.
+  let batches = [
+    defineHighlight(1, [("underline", true), ("undercurl", true)]),
+    defineHighlight(2, [("undercurl", true), ("underline", true)]),
+    defineHighlight(
+      3,
+      [
+        ("underdouble", true), ("underdotted", true), ("underdashed", true),
+        ("underline", false), ("undercurl", false),
+      ]),
+    defineHighlight(4, [("underdashed", false), ("underdotted", false)]),
+    defineHighlight(5, [("underdotted", true), ("underdouble", true), ("bold", true)]),
+  ]
+  var reader = MsgPackReader([0x90 | UInt8(batches.count)] + batches.joined())
+  try RedrawParser.parse(&reader, into: &screen.state)
+  #expect(screen.state.highlights[1].underline == UnderlineStyle.curl)
+  #expect(screen.state.highlights[2].underline == UnderlineStyle.single)
+  #expect(screen.state.highlights[3].underline == UnderlineStyle.dashed)
+  #expect(screen.state.highlights[4].underline == UnderlineStyle.none)
+  #expect(screen.state.highlights[5].underline == UnderlineStyle.double)
+  #expect(screen.state.highlights[5].bold)
+}
