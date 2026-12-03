@@ -10,7 +10,7 @@ The work is split into 13 phases, numbered 0 to 12. Each phase ends with somethi
 
 - Xcode 27.2, Swift 6.4, macOS 27 SDK, deployment target macOS 15.0, arm64 only.
 - XcodeGen (already installed) generates `NeoMac.xcodeproj` from `project.yml`. The generated project is not committed.
-- Neovim 0.12.6 official arm64 release is the pinned bundled version. `scripts/fetch-nvim.sh` downloads it into `Vendor/nvim/` (not committed) and verifies a SHA-256 recorded in the script.
+- Neovim 0.12.7 official arm64 release is the pinned bundled version (0.12.6 until 2026-12-03; observations in the decision log (section 3) that name 0.12.6 were made with it, and the tests that hold them now run against 0.12.7). `scripts/fetch-nvim.sh` downloads it into `Vendor/nvim/` (not committed) and verifies a SHA-256 recorded in the script.
 - The directory is not yet a git repository; Phase 0 runs `git init`.
 
 ### 1.2 Repository layout
@@ -114,7 +114,7 @@ These block Phase 11 only. Every earlier phase proceeds without them.
 - `App/NeoMac/main.swift`, `AppDelegate.swift` — `NSApplication` set up in code, no storyboard; opens one empty `NSWindow` titled `NeoMac`.
 - `App/NeoMac/Resources/Info.plist`, `NeoMac.entitlements` (empty), `Assets.xcassets` (placeholder icon).
 - `Makefile` — targets `fetch-nvim`, `test`, `app`, `run`, `lint` (`swift format lint --strict --recursive Sources Tests App`), `clean`.
-- `scripts/fetch-nvim.sh` — downloads `nvim-macos-arm64.tar.gz` for v0.12.6 from the Neovim GitHub release, verifies SHA-256, unpacks to `Vendor/nvim/` so that `Vendor/nvim/bin/nvim`, `Vendor/nvim/lib` and `Vendor/nvim/share/nvim/runtime` exist.
+- `scripts/fetch-nvim.sh` — downloads `nvim-macos-arm64.tar.gz` for the pinned version from the Neovim GitHub release, verifies SHA-256, unpacks to `Vendor/nvim/` so that `Vendor/nvim/bin/nvim`, `Vendor/nvim/lib` and `Vendor/nvim/share/nvim/runtime` exist.
 - `docs/manual-test-checklist.md` — header and empty sections per spec section.
 
 **Steps**
@@ -126,7 +126,7 @@ These block Phase 11 only. Every earlier phase proceeds without them.
 **Acceptance criteria**
 - `make test` exits 0. `make app` exits 0 with zero warnings.
 - `lipo -archs NeoMac.app/Contents/MacOS/NeoMac` prints `arm64` only; `Info.plist` has `LSMinimumSystemVersion` 15.0.
-- `Vendor/nvim/bin/nvim --version` prints `NVIM v0.12.6`.
+- `Vendor/nvim/bin/nvim --version` prints `NVIM v` and the pinned version.
 - `codesign -d --entitlements - NeoMac.app` shows no `com.apple.security.app-sandbox` key.
 
 **Risks:** XcodeGen support for Xcode 27 project format. Mitigation: if generation fails, commit a hand-made `.xcodeproj` and drop `project.yml`; nothing else in the plan depends on XcodeGen.

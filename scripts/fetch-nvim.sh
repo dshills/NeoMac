@@ -8,8 +8,8 @@
 # the form NVIM_VERSION="vX.Y.Z".
 set -euo pipefail
 
-NVIM_VERSION="v0.12.6"
-NVIM_SHA256="1dbd148222b051ba6c307c4d17a318ed083df018a4f6a5a0ce46955ffc9ab87b"
+NVIM_VERSION="v0.12.7"
+NVIM_SHA256="465d836c7a5bf950f026c4f2debc4764f5699a26e56f431da098bcbbfeab2c70"
 ASSET="nvim-macos-arm64.tar.gz"
 URL="https://github.com/neovim/neovim/releases/download/${NVIM_VERSION}/${ASSET}"
 

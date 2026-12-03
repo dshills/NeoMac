@@ -15,7 +15,7 @@ in eleven full runs of fourteen and over it in three, by at most 0.6 ms.** The o
 | Memory | 64 GB |
 | macOS | 27.2.1 (26B131) |
 | Display | 5120 x 1440 at 60 Hz: a refresh interval of 16.67 ms |
-| Neovim | v0.12.6 (the pinned release), started with `--clean` |
+| Neovim | v0.12.6 (the pinned release when these were measured; it is now v0.12.7), started with `--clean` |
 | Build | Release, 200 x 60 grid, Menlo 13 pt, multigrid on |
 | Date | 2026-11-24 and 2026-11-25 |
 

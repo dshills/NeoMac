@@ -122,7 +122,7 @@ one window without touching the others.
 
 ### Neovim, bundled or your own
 
-- A built app contains an unmodified official Neovim release (currently 0.12.6), so it
+- A built app contains an unmodified official Neovim release (currently 0.12.7), so it
   works with nothing else installed.
 - A different `nvim` binary can be chosen in Settings, along with extra arguments.
 - Neovim 0.12.0 or later is required. An older one is refused with an explanation,
