@@ -111,6 +111,10 @@ public final class UISession: Sendable {
     /// Called just before `nvim_ui_attach` is sent: from here on the window must be visible
     /// and accept input (SPEC.md PROC-5), since the user's configuration may prompt.
     public var willSendAttach: (@Sendable () -> Void)?
+    /// Asked, after `willSendAttach`, for the size to attach with: the calls before the
+    /// attach take time, and what fits the window may have changed since `columns` and
+    /// `rows` were set (SPEC.md PROC-4). Those two are used when this is nil or gives nil.
+    public var sizeAtAttach: (@Sendable () -> (columns: Int, rows: Int)?)?
 
     public init(
       columns: Int, rows: Int, multigrid: Bool = false, appVersion: String,
@@ -280,13 +284,14 @@ public final class UISession: Sendable {
       "nvim_set_client_info", ["NeoMac", version, "ui", [:], [:]], options)
 
     options.willSendAttach?()
+    let size = options.sizeAtAttach?() ?? (options.columns, options.rows)
     let uiOptions: MsgPackValue = [
       "rgb": true, "ext_linegrid": true, "ext_multigrid": .bool(options.multigrid),
     ]
     do {
       _ = try await rpc.request(
         "nvim_ui_attach",
-        [.int(Int64(options.columns)), .int(Int64(options.rows)), uiOptions])
+        [.int(Int64(size.columns)), .int(Int64(size.rows)), uiOptions])
     } catch {
       throw AttachError.callFailed(name: "nvim_ui_attach", reason: Self.describe(error))
     }

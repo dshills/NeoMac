@@ -98,7 +98,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
   private let signal = UpdateSignal()
   private let cursor = CursorController()
   private var lastCursor: CursorPosition?
-  private var sentGridSize: (columns: Int, rows: Int)?
+  /// What the server has been told about the size, and whether it can be told yet.
+  private var gridSize = GridSizeReporter()
   /// The channel closed while the attach was still in progress. The attach's own failure
   /// reports it; if the attach turns out to have succeeded, it is dealt with then.
   private var closeDuringStart: CloseReason?
@@ -327,8 +328,11 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     self.session = session
     session.start()
 
+    // Nothing about the size has been sent on this connection. The size given here is a
+    // fallback: the attach asks for the size again when it is about to be sent, since the
+    // calls before it take time and the window may be resized meanwhile.
+    gridSize.connected()
     let size = view.fittingGridSize
-    sentGridSize = size
     var options = UISession.AttachOptions(
       columns: size.columns, rows: size.rows, multigrid: isMultigrid, appVersion: appVersion)
     // A spawned server has not loaded the user's configuration yet. Setting `background`
@@ -352,15 +356,16 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
           "nvim_exec_lua", ServerScripts.prepareForMultigridAttach(), timeout: timeout)
       }
     }
-    options.willSendAttach = { [weak self] in
+    options.sizeAtAttach = { [weak self] in
       // Runs on whichever thread the attach is on. The window must be up and taking
       // keys before nvim_ui_attach is written, because the user's configuration may
-      // ask something as it loads (SPEC.md PROC-5).
+      // ask something as it loads (SPEC.md PROC-5). The size the attach asks for is what
+      // fits once the window is up (SPEC.md PROC-4).
       if Thread.isMainThread {
-        MainActor.assumeIsolated { self?.showWindow() }
+        return MainActor.assumeIsolated { self?.showWindowForAttach(generation: generation) }
       } else {
-        DispatchQueue.main.sync {
-          MainActor.assumeIsolated { self?.showWindow() }
+        return DispatchQueue.main.sync {
+          MainActor.assumeIsolated { self?.showWindowForAttach(generation: generation) }
         }
       }
     }
@@ -374,21 +379,36 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     }
   }
 
-  private func showWindow() {
+  /// Brings the window up, if it is not up already, and says what size the attach that is
+  /// about to be sent asks for: the columns and rows that fit now. From here on a change
+  /// of that size is sent to the server as it happens.
+  ///
+  /// Nil for an attach that is no longer the window's: a handover has begun a new session
+  /// since, and what the window has been told about sizes is that session's.
+  private func showWindowForAttach(generation: Int) -> (columns: Int, rows: Int)? {
+    guard generation == self.generation, state == .starting else { return nil }
     // After a handover the window is already up, and is left where it is.
-    guard !window.isVisible else { return }
-    window.makeKeyAndOrderFront(nil)
-    window.makeFirstResponder(view)
-    NSApp.activate()
-    // Whatever arrived while the window was hidden.
-    gridSizeChanged(columns: view.fittingGridSize.columns, rows: view.fittingGridSize.rows)
+    if !window.isVisible {
+      window.makeKeyAndOrderFront(nil)
+      window.makeFirstResponder(view)
+      NSApp.activate()
+    }
+    let size = view.fittingGridSize
+    gridSize.willAttach(with: GridSizeReporter.Size(columns: size.columns, rows: size.rows))
+    return size
   }
 
   private func didAttach(_ info: APIInfo, generation: Int) {
     guard generation == self.generation, state == .starting else { return }
     state = .attached
-    // The size the attach asked for may be out of date by now.
-    gridSizeChanged(columns: view.fittingGridSize.columns, rows: view.fittingGridSize.rows)
+    // The size the attach asked for may be out of date by now, and a request made while
+    // the attach was on its way may have overtaken it and been refused.
+    let fitting = view.fittingGridSize
+    if let size = gridSize.didAttach(
+      fitting: GridSizeReporter.Size(columns: fitting.columns, rows: fitting.rows))
+    {
+      requestResize(size)
+    }
     if isMultigrid && !serverIsFresh {
       // The other half of preparing a server that was already running: its floating
       // windows are placed only when asked for again.
@@ -719,10 +739,18 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     guard state == .starting || state == .attached || state == .closing else { return }
     // Before the window is shown its view has no real size yet.
     guard window.isVisible else { return }
-    if let sentGridSize, sentGridSize == (columns, rows) { return }
-    sentGridSize = (columns, rows)
+    // Nil before nvim_ui_attach has been sent on this connection: the server has no UI to
+    // resize yet, and the attach will carry the size as it is then (SPEC.md WIN-4).
+    guard let size = gridSize.fits(GridSizeReporter.Size(columns: columns, rows: rows)) else {
+      return
+    }
+    requestResize(size)
+  }
+
+  private func requestResize(_ size: GridSizeReporter.Size) {
     // An error here is logged by the session and nothing else happens (SPEC.md RPC-7).
-    session?.rpc.send("nvim_ui_try_resize", [.int(Int64(columns)), .int(Int64(rows))])
+    session?.rpc.send(
+      "nvim_ui_try_resize", [.int(Int64(size.columns)), .int(Int64(size.rows))])
   }
 
   // MARK: - Closing

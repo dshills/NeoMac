@@ -121,6 +121,37 @@ private struct Harness {
   harness.session.close()
 }
 
+@Test func theAttachAsksForTheSizeAsItIsWhenItIsSent() async throws {
+  // PROC-4: the calls before nvim_ui_attach take time, and what fits may change in it.
+  let harness = Harness()
+  let callsWhenAsked = Locked<[String]>([])
+  var options = harness.options
+  options.columns = 80
+  options.rows = 24
+  options.sizeAtAttach = {
+    callsWhenAsked.update { $0 = harness.calls }
+    return (columns: 132, rows: 43)
+  }
+  try await harness.session.attach(options)
+  #expect(harness.params(of: "nvim_ui_attach").first?[0] == 132)
+  #expect(harness.params(of: "nvim_ui_attach").first?[1] == 43)
+  // Asked once, after every other call has been answered.
+  #expect(callsWhenAsked.value.last == "nvim_set_client_info")
+  #expect(!callsWhenAsked.value.contains("nvim_ui_attach"))
+  harness.session.close()
+
+  // With nothing to ask, or no answer, the size given at the start is used.
+  let plain = Harness()
+  var fallback = plain.options
+  fallback.columns = 90
+  fallback.rows = 28
+  fallback.sizeAtAttach = { nil }
+  try await plain.session.attach(fallback)
+  #expect(plain.params(of: "nvim_ui_attach").first?[0] == 90)
+  #expect(plain.params(of: "nvim_ui_attach").first?[1] == 28)
+  plain.session.close()
+}
+
 @Test func theHooksRunAtTheirPlacesInTheSequence() async throws {
   let harness = Harness()
   let callsAtPreAttach = Locked<[String]>([])
@@ -271,7 +302,34 @@ func aSupportedApiLevelIsAccepted(level: Int) async throws {
   let transport = harness.transport
   #expect(await eventually { transport.requestID(for: "nvim_get_api_info") != nil })
   transport.deliverEndOfStream()
-  await #expect(throws: AttachError.self) { try await attaching.value }
+  // PROC-16: it fails at once, as the call that was awaiting its response, and says the
+  // connection closed. The 5 seconds are not waited out.
+  let started = ContinuousClock.now
+  do {
+    _ = try await attaching.value
+    Issue.record("the attach went through on a closed connection")
+  } catch AttachError.callFailed(let name, let reason) {
+    #expect(name == "nvim_get_api_info")
+    #expect(reason.hasPrefix("the connection closed"))
+  }
+  #expect(ContinuousClock.now - started < .seconds(2))
+}
+
+@Test func aConnectionClosedBetweenTwoCallsFailsTheNextOneInTheSameWay() async throws {
+  // Every call so far has been answered and none is awaiting a response when the
+  // connection closes: the next call of the sequence is the one that fails.
+  let harness = Harness()
+  let transport = harness.transport
+  var options = harness.options
+  options.preAttach = { _ in transport.deliverEndOfStream() }
+  do {
+    _ = try await harness.session.attach(options)
+    Issue.record("the attach went through on a closed connection")
+  } catch AttachError.callFailed(let name, let reason) {
+    #expect(name == "nvim_set_client_info")
+    #expect(reason.hasPrefix("the connection closed"))
+  }
+  #expect(!harness.calls.contains("nvim_ui_attach"))
 }
 
 /// A handover gives the window a new session with a new generation and its own screen
