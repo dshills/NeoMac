@@ -829,7 +829,7 @@ public final class GridRenderer {
       return layer
     }
 
-    let percentage = Float(min(100, max(1, mode?.cellPercentage ?? 100))) / 100
+    let percentage = mode?.cellPercentage ?? 100
     switch mode?.cursorShape ?? .block {
     case .block:
       quad(left, top, width, cellHeight)
@@ -838,12 +838,23 @@ public final class GridRenderer {
         of: cell, attributes: snapshot.highlights[cell.hl], left: left, top: top,
         color: Self.color(cursorForeground), to: &layer.glyphs)
     case .vertical:
-      quad(left, top, max(1, (cellWidth * percentage).rounded()), cellHeight)
+      let thickness = Self.cursorThickness(cell: metrics.cellWidth, percentage: percentage)
+      quad(left, top, Float(thickness), cellHeight)
     case .horizontal:
-      let height = max(1, (cellHeight * percentage).rounded())
+      let height = Float(Self.cursorThickness(cell: metrics.cellHeight, percentage: percentage))
       quad(left, top + cellHeight - height, width, height)
     }
     return layer
+  }
+
+  /// How many pixels of a cell's width or height a vertical or horizontal cursor covers
+  /// (SPEC.md REND-9): `percentage` percent of `cell` pixels, to the nearest whole pixel
+  /// with exactly half a pixel rounded up, and at least 1. A percentage below 1 counts as
+  /// 1 and one above 100 as 100 (RPC-9). Worked out in whole numbers, so that a tie is a
+  /// tie whatever the cell size.
+  static func cursorThickness(cell: Int, percentage: Int) -> Int {
+    let percent = min(100, max(1, percentage))
+    return max(1, (max(0, cell) * percent * 2 + 100) / 200)
   }
 
   private static func color(_ rgb: RGB) -> SIMD4<Float> {

@@ -27,25 +27,31 @@ public struct KeyEvent: Sendable, Equatable {
   public var characters: String?
   public var charactersIgnoringModifiers: String?
   public var isRepeat: Bool
+  /// Whether Caps Lock is on. It is not a modifier in Neovim's notation: it only takes
+  /// part in which character the key produces (SPEC.md KEY-3).
+  public var capsLock: Bool
 
   public init(
     keyCode: UInt16, modifiers: KeyModifiers = [], characters: String? = nil,
-    charactersIgnoringModifiers: String? = nil, isRepeat: Bool = false
+    charactersIgnoringModifiers: String? = nil, isRepeat: Bool = false, capsLock: Bool = false
   ) {
     self.keyCode = keyCode
     self.modifiers = modifiers
     self.characters = characters
     self.charactersIgnoringModifiers = charactersIgnoringModifiers
     self.isRepeat = isRepeat
+    self.capsLock = capsLock
   }
 }
 
 /// Answers what a key produces in the current keyboard layout.
 public protocol LayoutTranslator {
   /// The character for a key with the given modifiers applied, with Control and Command
-  /// never applied. A dead key gives its base character instead of starting a composition.
+  /// never applied. Caps Lock, when on, has the effect the layout gives it: on most
+  /// layouts it capitalizes letters and leaves every other key alone. A dead key gives its
+  /// base character instead of starting a composition.
   /// Returns nil for a key that produces no character.
-  func character(keyCode: UInt16, shift: Bool, option: Bool) -> String?
+  func character(keyCode: UInt16, shift: Bool, capsLock: Bool, option: Bool) -> String?
 }
 
 /// What an Option key does (SPEC.md KEY-6).

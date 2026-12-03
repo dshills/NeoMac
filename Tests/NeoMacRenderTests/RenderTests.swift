@@ -250,6 +250,17 @@ struct RenderTests {
     #expect(renderer.needsDisplay)
     renderer.draw(into: stage.target)?.waitUntilCompleted()
     #expect(!renderer.needsDisplay)
+
+    // A change to the Ligatures setting is a reason for a frame (REND-12); setting it to
+    // what it already is, is not.
+    renderer.ligatures = false
+    #expect(renderer.needsDisplay)
+    renderer.draw(into: stage.target)?.waitUntilCompleted()
+    #expect(!renderer.needsDisplay)
+    renderer.ligatures = false
+    #expect(!renderer.needsDisplay)
+    renderer.ligatures = true
+    #expect(renderer.needsDisplay)
   }
 
   // MARK: REND-15

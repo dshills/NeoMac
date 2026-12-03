@@ -380,3 +380,35 @@ func aFamilyWithBoldAndNoItalicDrawsBoldItalicWithItsBoldFaceSlanted() throws {
   _ = selection.setSettings(family: "No Such Font", size: 12)
   #expect(selection.fontSet.familyName == FontSet.systemMonospaced().familyName)
 }
+
+// MARK: REND-9: how thick a vertical or horizontal cursor is
+
+@Test func aCursorsThicknessIsToTheNearestPixelWithHalfAPixelRoundedUp() {
+  // Exactly half a pixel goes up, whatever the cell size: 4.5, 3.5, 0.5, 12.5.
+  #expect(GridRenderer.cursorThickness(cell: 18, percentage: 25) == 5)
+  #expect(GridRenderer.cursorThickness(cell: 10, percentage: 35) == 4)
+  #expect(GridRenderer.cursorThickness(cell: 2, percentage: 25) == 1)
+  #expect(GridRenderer.cursorThickness(cell: 25, percentage: 50) == 13)
+  #expect(GridRenderer.cursorThickness(cell: 30, percentage: 15) == 5)
+  // Either side of half goes to the nearer pixel.
+  #expect(GridRenderer.cursorThickness(cell: 17, percentage: 25) == 4)  // 4.25
+  #expect(GridRenderer.cursorThickness(cell: 19, percentage: 25) == 5)  // 4.75
+  #expect(GridRenderer.cursorThickness(cell: 36, percentage: 20) == 7)  // 7.2
+  // Never less than a pixel, and never more than the cell.
+  #expect(GridRenderer.cursorThickness(cell: 9, percentage: 1) == 1)
+  #expect(GridRenderer.cursorThickness(cell: 1, percentage: 1) == 1)
+  #expect(GridRenderer.cursorThickness(cell: 9, percentage: 100) == 9)
+  // RPC-9: a percentage below 1 counts as 1 and one above 100 as 100.
+  #expect(GridRenderer.cursorThickness(cell: 9, percentage: 0) == 1)
+  #expect(GridRenderer.cursorThickness(cell: 200, percentage: -40) == 2)
+  #expect(GridRenderer.cursorThickness(cell: 9, percentage: 250) == 9)
+  // Every percentage of every likely cell size agrees with the rule stated in fractions.
+  for cell in 1...80 {
+    for percentage in 1...100 {
+      let twice = cell * percentage * 2  // twice the thickness, in hundredths of a pixel
+      let expected = max(1, (twice + 100) / 200)
+      #expect(GridRenderer.cursorThickness(cell: cell, percentage: percentage) == expected)
+      #expect(expected * 200 > twice - 100 && expected * 200 <= twice + 100 || expected == 1)
+    }
+  }
+}

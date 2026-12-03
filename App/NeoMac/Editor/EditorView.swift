@@ -519,7 +519,7 @@ final class EditorView: NSView {
     KeyEvent(
       keyCode: event.keyCode, modifiers: modifiers(of: event), characters: event.characters,
       charactersIgnoringModifiers: event.charactersIgnoringModifiers,
-      isRepeat: event.isARepeat)
+      isRepeat: event.isARepeat, capsLock: event.modifierFlags.contains(.capsLock))
   }
 
   override func keyDown(with event: NSEvent) {

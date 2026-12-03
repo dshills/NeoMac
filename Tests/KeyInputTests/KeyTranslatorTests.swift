@@ -219,3 +219,54 @@ private let bypass = KeyConfig(inputMethodInAllModes: false)
   #expect(!KeyModifiers([.control, .shift, .command]).hasOption)
   #expect(KeyEvent(keyCode: 1) == KeyEvent(keyCode: 1, modifiers: []))
 }
+
+// MARK: KEY-3, KEY-5: Caps Lock
+
+/// A key-down in normal mode with Caps Lock on, with keys outside text entry sent directly.
+private func withCapsLock(
+  _ keyCode: UInt16, _ modifiers: KeyModifiers = [], config: KeyConfig = bypass,
+  layout: FakeLayout = .us
+) -> KeyAction {
+  KeyTranslator.translate(
+    KeyEvent(keyCode: keyCode, modifiers: modifiers, capsLock: true), config: config,
+    mode: "normal", layout: layout)
+}
+
+@Test func capsLockChoosesTheCharacterAsTheLayoutHasItAndIsNeverStated() {
+  // A letter is the capital, as it is in insert mode, where the input system applies it.
+  #expect(withCapsLock(0x00) == .send("A"))
+  #expect(withCapsLock(0x00, .shift) == .send("A"))
+  // A key the layout does not change under Caps Lock is what it was.
+  #expect(withCapsLock(0x12) == .send("1"))
+  #expect(withCapsLock(0x12, .shift) == .send("!"))
+  #expect(withCapsLock(0x2b, .shift) == .send("<lt>"))
+  // Option left to the layout: Caps Lock is applied with it, as the layout has it, which
+  // is not always the capital of what Option alone gives.
+  #expect(withCapsLock(0x00, .leftOption) == .send("Å"))
+  #expect(withCapsLock(0x23, .leftOption) == .send("∏"))
+  #expect(withCapsLock(0x07, .leftOption) == .send("≈"))
+  // A letter of another layout.
+  #expect(withCapsLock(0x21, layout: .german) == .send("Ü"))
+}
+
+@Test func capsLockDoesNotChangeAChordOnAnASCIILetter() {
+  // The letter is named in lower case and S- goes by the Shift key alone.
+  #expect(withCapsLock(0x00, .control) == .send("<C-a>"))
+  #expect(withCapsLock(0x00, [.control, .shift]) == .send("<C-S-a>"))
+  #expect(withCapsLock(0x00, .command) == .send("<D-a>"))
+  #expect(withCapsLock(0x07, .leftOption, config: meta) == .send("<M-x>"))
+  // Any other key is named by the character the layout gives with Caps Lock on.
+  #expect(withCapsLock(0x12, .control) == .send("<C-1>"))
+  #expect(withCapsLock(0x21, .control, layout: .german) == .send("<C-Ü>"))
+  #expect(translate(0x21, .control, layout: .german) == .send("<C-ü>"))
+  // A named key takes no notice of it.
+  #expect(withCapsLock(0x24) == .send("<CR>"))
+  #expect(withCapsLock(0x30, .shift) == .send("<S-Tab>"))
+}
+
+@Test func capsLockIsLeftToTheInputSystemForAKeyThatIsNotDirect() {
+  #expect(
+    KeyTranslator.translate(
+      KeyEvent(keyCode: 0x00, capsLock: true), config: bypass, mode: "insert",
+      layout: FakeLayout.us) == .textInput)
+}

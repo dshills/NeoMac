@@ -109,7 +109,7 @@ public enum KeyTranslator {
     }
     guard
       let character = layout.character(
-        keyCode: event.keyCode, shift: shift, option: composing),
+        keyCode: event.keyCode, shift: shift, capsLock: event.capsLock, option: composing),
       !character.isEmpty
     else {
       // A key that produces nothing in this layout: nothing to name it by.

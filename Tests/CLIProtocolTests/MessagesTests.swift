@@ -79,6 +79,20 @@ private func rejection(_ payload: Data) -> String? {
   // A bare IPv6 literal is not: which colon starts the port would be a guess.
   #expect(!CLIRequest.isHostAndPort("::1"))
   #expect(!CLIRequest.isHostAndPort("fe80::1:6666"))
+  // The same cases the app's own rule is tested with (AddressTests): the tool and the
+  // app must agree on which kind an address is (PROC-14).
+  for address in [
+    "host:0", "host:0080", "host:000000000065535", "Example.COM:1", "not a host:1", "~:1",
+    "[fe80::1%en0]:6666", "[localhost]:6666", "[]:6666", "[a:6666",
+  ] {
+    #expect(CLIRequest.isHostAndPort(address), "\(address)")
+  }
+  for address in [
+    "host:65536", "host:+80", "host: 80", "host:\u{0668}\u{0660}", "[::1:6666", "a:b:6666", "",
+    "relative/dir:6666", "/tmp/odd:6666", "name:-1", "name:12a",
+  ] {
+    #expect(!CLIRequest.isHostAndPort(address), "\(address)")
+  }
 }
 
 @Test func aValidRequestIsAccepted() throws {

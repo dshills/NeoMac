@@ -77,7 +77,8 @@ enum ShortcutCapture {
   static func shortcut(from event: NSEvent) -> Shortcut? {
     // The key as the layout gives it without Shift, so Shift is stated as a modifier.
     let key =
-      UCKeyLayoutTranslator().character(keyCode: event.keyCode, shift: false, option: false)
+      UCKeyLayoutTranslator().character(
+        keyCode: event.keyCode, shift: false, capsLock: false, option: false)
       ?? event.charactersIgnoringModifiers?.lowercased()
     guard let key, !key.isEmpty else { return nil }
     let flags = event.modifierFlags

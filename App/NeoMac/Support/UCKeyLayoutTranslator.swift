@@ -5,7 +5,7 @@ import KeyInput
 /// Asks the current keyboard layout what a key produces, with `UCKeyTranslate`.
 /// Call it on the main thread: the text input source functions require it.
 struct UCKeyLayoutTranslator: LayoutTranslator {
-  func character(keyCode: UInt16, shift: Bool, option: Bool) -> String? {
+  func character(keyCode: UInt16, shift: Bool, capsLock: Bool, option: Bool) -> String? {
     guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
       let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
     else { return nil }
@@ -14,6 +14,7 @@ struct UCKeyLayoutTranslator: LayoutTranslator {
     // The modifier state UCKeyTranslate takes is the Carbon modifier bits shifted down.
     var modifiers: UInt32 = 0
     if shift { modifiers |= UInt32(shiftKey >> 8) & 0xff }
+    if capsLock { modifiers |= UInt32(alphaLock >> 8) & 0xff }
     if option { modifiers |= UInt32(optionKey >> 8) & 0xff }
 
     var deadKeyState: UInt32 = 0
