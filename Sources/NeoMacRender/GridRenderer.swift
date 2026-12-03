@@ -432,6 +432,21 @@ public final class GridRenderer {
     var glyphs: [Int: [QuadInstance]] = [:]
     var decorations: [QuadInstance] = []
 
+    /// Narrows the area this layer may draw in to what lies within `width` x `height`
+    /// pixels from the top-left corner. A layer wholly outside is left with an empty area,
+    /// which is not drawn.
+    mutating func limit(toWidth width: Float, height: Float) {
+      guard let area = clip else {
+        clip = (0, 0, width, height)
+        return
+      }
+      let left = min(max(0, area.x), width)
+      let top = min(max(0, area.y), height)
+      let right = min(max(left, area.x + area.width), width)
+      let bottom = min(max(top, area.y + area.height), height)
+      clip = (left, top, right - left, bottom - top)
+    }
+
     /// Adds a row's quads, placed with the row's top at `top`.
     mutating func append(_ row: RowCache, top: Float) {
       Self.append(row.solid, to: &solid, top: top)
@@ -561,6 +576,15 @@ public final class GridRenderer {
       prepared.append(marked)
     } else if let cursor = cursorLayer(snapshot) {
       prepared.append(cursor)
+    }
+    // Nothing is drawn outside the screen, which is grid 1's area (SPEC.md GRID-8). The
+    // message grid is as tall as the screen and placed at the command line's row, so most
+    // of it lies below the screen; a float can be placed partly off it. Without this, the
+    // part of such a grid that falls in the padding beside the screen would show.
+    if let screen = Compositor.screenSize(snapshot) {
+      let width = Float(screen.columns) * cellWidth
+      let height = Float(screen.rows) * cellHeight
+      for index in prepared.indices { prepared[index].limit(toWidth: width, height: height) }
     }
     return prepared
   }

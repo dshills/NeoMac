@@ -156,6 +156,32 @@ private func text(_ snapshot: FrameSnapshot, _ row: Int, _ col: Int) -> String? 
   #expect(snapshot.layouts[5]?.row == 4)
 }
 
+@Test func aGridThatReachesPastTheScreenHasNoCellsBeyondIt() throws {
+  var screen = try screen()
+  try screen.redraw(
+    // The message grid as Neovim sends it: as tall as the screen, placed at its last row.
+    ["grid_resize", [5, 20, 10]], ["grid_line", [5, 0, 0, [["m", 0, 20]], false]],
+    ["grid_line", [5, 1, 0, [["x", 0, 20]], false]],
+    ["msg_set_pos", [5, 9, false, "", 200, 4]],
+    // A float placed partly off the right and bottom edges.
+    ["grid_resize", [3, 6, 4]], ["grid_line", [3, 0, 0, [["f", 0, 6]], false]],
+    float(3, row: 8, col: 17, compindex: 1), ["flush", []])
+  let snapshot = try #require(screen.output.snapshots.last)
+  // On the screen each is found where it lies.
+  #expect(try #require(Compositor.hit(snapshot, row: 9, col: 0)) == (5, 0, 0))
+  #expect(try #require(Compositor.hit(snapshot, row: 8, col: 19)) == (3, 0, 2))
+  #expect(text(snapshot, 8, 17) == "f")
+  // Past the last row and the last column there is no cell, whatever reaches there: a
+  // press in the padding beside the screen is over no grid (MOUSE-3).
+  #expect(Compositor.hit(snapshot, row: 10, col: 0) == nil)
+  #expect(Compositor.hit(snapshot, row: 10, col: 0, forMouse: true) == nil)
+  #expect(Compositor.hit(snapshot, row: 8, col: 20) == nil)
+  #expect(Compositor.hit(snapshot, row: 11, col: 22) == nil)
+  #expect(Compositor.hit(snapshot, row: -1, col: 0) == nil)
+  #expect(Compositor.hit(snapshot, row: 0, col: -1) == nil)
+  #expect(text(snapshot, 10, 0) == nil)
+}
+
 @Test func aGridWithNoPositionYetIsNotShown() throws {
   var screen = try screen()
   try screen.redraw(

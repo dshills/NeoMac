@@ -49,9 +49,16 @@ public enum Compositor {
 
   /// The top-most grid at a screen cell, and that cell's position within it.
   /// With `forMouse`, floats that do not take mouse events are passed through.
+  ///
+  /// A cell outside the screen is no grid's, even where a grid reaches past it: the
+  /// message grid is as tall as the screen and placed at the command line's row, and a
+  /// float can be placed partly off the screen. Those parts are not shown (GRID-8).
   public static func hit(
     _ snapshot: FrameSnapshot, row: Int, col: Int, forMouse: Bool = false
   ) -> (grid: Int, row: Int, col: Int)? {
+    if let screen = screenSize(snapshot) {
+      guard row >= 0, row < screen.rows, col >= 0, col < screen.columns else { return nil }
+    }
     for positioned in order(snapshot).reversed() where positioned.contains(row: row, col: col) {
       if forMouse && positioned.layout?.acceptsMouse == false { continue }
       return (positioned.grid.id, row - positioned.row, col - positioned.col)

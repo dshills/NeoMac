@@ -348,6 +348,14 @@
           }
         }
         report.append("frame written: \(writeFrame(of: controller, to: directory + "/frame.png"))")
+        // By now a command long enough to wrap has been typed, so the message grid has
+        // text in the row just under the screen; the window is not a whole number of
+        // rows high. None of it may show in the strip below the last row (GRID-8).
+        if let stray = pixelsDrawnOutsideTheScreen(of: controller) {
+          report.append("nothing is drawn outside the screen: \(stray == 0) (\(stray) pixels)")
+        } else {
+          report.append("nothing is drawn outside the screen: not checked, no frame to look at")
+        }
 
         controller.sendForSelfTest(":qa!<CR>")
         await wait { controller.state == .closed }
@@ -391,19 +399,54 @@
       return CGImageDestinationFinalize(destination) ? "\(image.width) x \(image.height)" : nil
     }
 
-    /// Draws the view's current state into an offscreen texture and saves it as a PNG.
-    static func writeFrame(of controller: EditorWindowController, to path: String) -> Bool {
+    /// Draws the view's current state into an offscreen texture the size of the view.
+    /// - Returns: the pixels as BGRA, rows from the top; nil when the frame cannot be drawn.
+    private static func drawFrame(
+      of controller: EditorWindowController
+    ) -> (bytes: [UInt8], width: Int, height: Int)? {
       let renderer = controller.view.renderer
       let size = controller.view.bounds.size
       let width = Int(size.width * renderer.scale)
       let height = Int(size.height * renderer.scale)
       guard width > 0, height > 0, let target = renderer.makeTarget(width: width, height: height),
         let commandBuffer = renderer.draw(into: target)
-      else { return false }
+      else { return nil }
       commandBuffer.waitUntilCompleted()
       var bytes = [UInt8](repeating: 0, count: width * height * 4)
       target.getBytes(
         &bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+      return (bytes, width, height)
+    }
+
+    /// How many pixels of the view outside the screen (grid 1's area) are anything but
+    /// the default background (SPEC.md GRID-8). Nil when there is no frame to look at.
+    static func pixelsDrawnOutsideTheScreen(of controller: EditorWindowController) -> Int? {
+      guard let snapshot = controller.view.shownSnapshot,
+        let screen = Compositor.screenSize(snapshot), let frame = drawFrame(of: controller)
+      else { return nil }
+      let metrics = controller.view.renderer.metrics
+      let right = min(frame.width, screen.columns * metrics.cellWidth)
+      let bottom = min(frame.height, screen.rows * metrics.cellHeight)
+      let background = snapshot.defaultColors.background
+      var stray = 0
+      for y in 0..<frame.height {
+        for x in (y < bottom ? right : 0)..<frame.width {
+          let index = (y * frame.width + x) * 4
+          if frame.bytes[index] != background.blue || frame.bytes[index + 1] != background.green
+            || frame.bytes[index + 2] != background.red
+          {
+            stray += 1
+          }
+        }
+      }
+      return stray
+    }
+
+    /// Draws the view's current state into an offscreen texture and saves it as a PNG.
+    static func writeFrame(of controller: EditorWindowController, to path: String) -> Bool {
+      guard let frame = drawFrame(of: controller) else { return false }
+      var bytes = frame.bytes
+      let (width, height) = (frame.width, frame.height)
       guard
         let context = CGContext(
           data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,

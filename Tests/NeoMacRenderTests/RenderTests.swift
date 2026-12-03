@@ -429,6 +429,50 @@ struct RenderTests {
     #expect(hidden[stage.x(5).lowerBound + 2, stage.y(2).lowerBound + 2] == red)
   }
 
+  // MARK: GRID-8: nothing is drawn outside the screen
+
+  @Test func aGridThatReachesPastTheScreenIsNotDrawnInThePaddingBesideIt() throws {
+    // The target is two columns wider and one row taller than the screen, as a window is
+    // whose size is not a whole number of cells.
+    let stage = try Stage(columns: 10, rows: 4)
+    var model = Model()
+    try model.resize(columns: 8, rows: 3)
+    try model.colors(foreground: 0x000000, background: 0xffffff)
+    try model.define(1, ["background": 0xff0000])
+    try model.define(2, ["background": 0x0000ff])
+    // The message grid as Neovim sends it: as tall as the screen and placed at its last
+    // row, with something left over in the row under the one that shows.
+    try model.resize(grid: 5, columns: 8, rows: 3)
+    try model.put("        ", row: 0, grid: 5, hl: 1)
+    try model.put("        ", row: 1, grid: 5, hl: 2)
+    try model.redraw(["msg_set_pos", [5, 2, false, "", 200, 4]])
+    // A float placed half off the right edge.
+    try model.resize(grid: 3, columns: 4, rows: 1)
+    try model.put("    ", row: 0, grid: 3, hl: 2)
+    try model.redraw(["win_float_pos", [3, nil, "NW", 1, 0.0, 6.0, true, 50, 1, 0, 6]])
+    let image = try stage.render(try model.snapshot())
+
+    let red = Pixel(rgb: 0xff0000)
+    let blue = Pixel(rgb: 0x0000ff)
+    func center(_ col: Int, _ row: Int) -> Pixel {
+      image[stage.x(col).lowerBound + 2, stage.y(row).lowerBound + 2]
+    }
+    // What lies on the screen is drawn: the message grid's first row, the float's left half.
+    #expect(center(0, 2) == red)
+    #expect(center(7, 2) == red)
+    #expect(center(6, 0) == blue)
+    #expect(center(7, 0) == blue)
+    #expect(center(5, 0) == white)
+    // The padding is the default background and nothing else, to the last pixel.
+    #expect(image.inkCount(x: stage.x(8, span: 2), y: 0..<image.height, background: white) == 0)
+    #expect(image.inkCount(x: 0..<image.width, y: stage.y(3), background: white) == 0)
+
+    // The cursor in a cell that is not shown is not drawn either.
+    try model.redraw(["grid_cursor_goto", [5, 1, 0]])
+    let withCursor = try stage.render(try model.snapshot())
+    #expect(withCursor == image)
+  }
+
   // MARK: Atlas limits
 
   /// `count` different characters that the system monospaced font has glyphs for.

@@ -146,6 +146,13 @@ func aMultiLineMessageScrollsTheMessageGridOverTheWindows() async throws {
   #expect(rows.contains { $0.hasPrefix("five") })
   #expect(rows.contains { $0.contains("Press ENTER") })
   #expect(rows[0].hasPrefix("buffer line 1"))
+  // Neovim sends the message grid as tall as the screen, so placed anywhere below the top
+  // row it reaches past the bottom of the screen. Those rows are no part of what is shown
+  // (GRID-8), and a point there is over no grid.
+  let messageGrid = try #require(frame.grid(message.key))
+  #expect(messageGrid.height == 24)
+  #expect(message.value.row + messageGrid.height > 24)
+  #expect(Compositor.hit(frame, row: 24, col: 0) == nil)
 
   // Dismissing it puts the window back.
   nvim.session.rpc.send("nvim_input", ["<CR>"])
