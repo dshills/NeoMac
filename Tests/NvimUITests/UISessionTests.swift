@@ -204,6 +204,66 @@ func aSupportedApiLevelIsAccepted(level: Int) async throws {
   harness.session.close()
 }
 
+// PROC-16: a reply to nvim_get_api_info that does not say what NeoMac needs from it.
+
+@Test func apiInfoThatCannotBeReadFailsTheAttachNamingTheCall() async throws {
+  let version: MsgPackValue = ["major": 0, "minor": 12, "patch": 6, "api_level": 14]
+  let unreadable: [(String, MsgPackValue)] = [
+    ("not an array", ["version": version]),
+    ("one element", [3]),
+    ("three elements", [3, ["version": version], nil]),
+    ("the channel is not an integer", ["3", ["version": version]]),
+    ("the second element is not a map", [3, "0.12.6"]),
+    ("no version", [3, ["functions": []]]),
+    ("the version is not a map", [3, ["version": "0.12.6"]]),
+    ("no api_level", [3, ["version": ["major": 0, "minor": 12, "patch": 6]]]),
+    ("api_level is not an integer", [3, ["version": ["api_level": "14"]]]),
+    ("api_level is negative", [3, ["version": ["api_level": -1]]]),
+    ("major is not an integer", [3, ["version": ["major": "0", "api_level": 14]]]),
+  ]
+  for (what, reply) in unreadable {
+    let harness = Harness { method, _ in
+      method == "nvim_get_api_info" ? .result(reply) : .result(nil)
+    }
+    do {
+      try await harness.session.attach(harness.options)
+      Issue.record("attached although \(what)")
+    } catch AttachError.callFailed(let name, let reason) {
+      #expect(name == "nvim_get_api_info", "\(what)")
+      #expect(reason.hasPrefix("the response could not be read"), "\(what): \(reason)")
+    } catch {
+      Issue.record("\(what): \(error)")
+    }
+    // Nothing more was asked of that server.
+    #expect(harness.calls == ["nvim_get_api_info"], "\(what)")
+    harness.session.close()
+  }
+}
+
+@Test func apiInfoNeedsOnlyTheChannelAndTheAPILevel() async throws {
+  // No major, minor or patch: they are taken as 0. Other keys are passed over.
+  let bare = Harness { method, _ in
+    method == "nvim_get_api_info"
+      ? .result([9, ["types": [:], "version": ["build": "x", "api_level": 14]]]) : .result(nil)
+  }
+  let info = try await bare.session.attach(bare.options)
+  #expect(
+    info == APIInfo(channel: 9, version: NvimVersion(major: 0, minor: 0, patch: 0, apiLevel: 14)))
+  bare.session.close()
+
+  // A level that can be read and is too low is PLAT-5's refusal, not this failure.
+  let old = Harness { method, _ in
+    method == "nvim_get_api_info" ? .result([9, ["version": ["api_level": 13]]]) : .result(nil)
+  }
+  await #expect(
+    throws: AttachError.unsupportedVersion(
+      NvimVersion(major: 0, minor: 0, patch: 0, apiLevel: 13))
+  ) {
+    try await old.session.attach(old.options)
+  }
+  old.session.close()
+}
+
 @Test func aCallThatReturnsAnErrorFailsTheAttachNamingTheCall() async throws {
   let failingVariable = Harness { method, params in
     switch method {

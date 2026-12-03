@@ -75,6 +75,15 @@ def judge(samples, info):
     if unshown > max(5, shown // 50):
         problems.append(f"{unshown} of {unshown + shown} frames were never shown by the system")
 
+    # A frame that could not be drawn, or that the system reports it did not carry out
+    # (REND-17), is drawn again at a later refresh. What it would have shown is late by
+    # that much, and an idle window presents frames it otherwise would not. Such a run
+    # measures the failure and not NeoMac (SPEC.md section 17).
+    failed = len(named("FrameFailed"))
+    if failed:
+        problems.append(
+            f"{failed} frames could not be drawn (REND-17); this run is not a measurement")
+
     rows = []
 
     def row(requirement, what, figure, limit, met, count=None):
@@ -176,6 +185,11 @@ def self_test():
     rows, problems = judge(samples, info)
     assert [row[0] for row in rows if not row[4]] == ["PERF-2"], rows
     assert any("dropped" in problem for problem in problems), problems
+    # A frame that could not be drawn spoils the run too.
+    failed = dict(samples)
+    failed[("scroll", "FrameFailed")] = [1, 1]
+    _, problems = judge(failed, info)
+    assert any("2 frames could not be drawn" in problem for problem in problems), problems
     # At 120 Hz the limits are half as long: 20 ms from key to frame is now too slow.
     rows, _ = judge(samples, dict(info, refresh_hz="120"))
     assert "PERF-4" in [row[0] for row in rows if not row[4]]

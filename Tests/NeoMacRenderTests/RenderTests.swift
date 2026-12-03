@@ -484,6 +484,35 @@ struct RenderTests {
     #expect(withCursor == image)
   }
 
+  // MARK: REND-11: a cursor whose grid is not shown is not drawn
+
+  @Test func theCursorOfAGridThatIsNotShownIsNotDrawn() throws {
+    let stage = try Stage(columns: 8, rows: 3)
+    var model = Model()
+    try model.resize(columns: 8, rows: 3)
+    try model.colors(foreground: 0x000000, background: 0xffffff)
+    let empty = try stage.render(try model.snapshot())
+
+    // A window grid that has not been placed yet: the grid is not drawn, and the cursor
+    // on it is not drawn at the top-left corner in its stead.
+    try model.resize(grid: 2, columns: 4, rows: 2)
+    try model.redraw(["grid_cursor_goto", [2, 0, 0]])
+    #expect(try stage.render(try model.snapshot()) == empty)
+
+    // Placed, the cursor shows in its cell of the grid.
+    try model.redraw(["win_pos", [2, nil, 1, 3, 4, 2]])
+    let placed = try stage.render(try model.snapshot())
+    let black = Pixel(rgb: 0x000000)
+    #expect(placed[stage.x(3).lowerBound + 2, stage.y(1).lowerBound + 2] == black)
+    #expect(placed[stage.x(0).lowerBound + 2, stage.y(0).lowerBound + 2] == white)
+
+    // Hidden, it goes with its grid; shown again, it is back with no new position sent.
+    try model.redraw(["win_hide", [2]])
+    #expect(try stage.render(try model.snapshot()) == empty)
+    try model.redraw(["win_pos", [2, nil, 1, 3, 4, 2]])
+    #expect(try stage.render(try model.snapshot()) == placed)
+  }
+
   // MARK: Atlas limits
 
   /// `count` different characters that the system monospaced font has glyphs for.

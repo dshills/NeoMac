@@ -12,6 +12,21 @@ public struct PositionedGrid: Sendable {
   }
 }
 
+/// Where the cursor is shown: a cell of a grid that is itself shown.
+public struct CursorPlace: Sendable {
+  /// The cursor's grid, and where that grid's top-left cell is on the screen.
+  public let grid: Grid
+  public let gridRow: Int
+  public let gridCol: Int
+  /// The cursor's cell within its grid.
+  public let row: Int
+  public let col: Int
+
+  /// The cursor's cell on the screen.
+  public var screenRow: Int { gridRow + row }
+  public var screenCol: Int { gridCol + col }
+}
+
 /// Works out how a snapshot's grids are stacked on the screen (SPEC.md GRID-8, GRID-9).
 /// The renderer draws in this order, the mouse hits the top-most grid in this order, and
 /// tests compare what this order shows with Neovim's own screen.
@@ -64,6 +79,31 @@ public enum Compositor {
       return (positioned.grid.id, row - positioned.row, col - positioned.col)
     }
     return nil
+  }
+
+  /// Where the cursor is shown, or nil when it is not shown anywhere (SPEC.md REND-11).
+  ///
+  /// The cursor has a place only while its grid is one of those shown and its cell is on
+  /// the screen. A cursor on a hidden grid, or on a grid that has not been given a position
+  /// yet, keeps its position in the model and has no place: the grid is not drawn, so
+  /// there is nowhere to draw the cursor, and nothing for an input method's window to
+  /// stand beside. What covers the cell does not matter: the cursor is drawn over every
+  /// grid.
+  public static func cursorPlace(_ snapshot: FrameSnapshot) -> CursorPlace? {
+    guard let cursor = snapshot.cursor,
+      let positioned = order(snapshot).first(where: { $0.grid.id == cursor.grid }),
+      cursor.row >= 0, cursor.row < positioned.grid.height,
+      cursor.col >= 0, cursor.col < positioned.grid.width
+    else { return nil }
+    let place = CursorPlace(
+      grid: positioned.grid, gridRow: positioned.row, gridCol: positioned.col,
+      row: cursor.row, col: cursor.col)
+    if let screen = screenSize(snapshot) {
+      guard place.screenRow >= 0, place.screenRow < screen.rows,
+        place.screenCol >= 0, place.screenCol < screen.columns
+      else { return nil }
+    }
+    return place
   }
 
   /// The text shown at a screen cell: that of the top-most grid there.

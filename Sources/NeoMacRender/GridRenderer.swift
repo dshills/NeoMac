@@ -733,16 +733,16 @@ public final class GridRenderer {
   /// default background, underlined, from the cursor cell rightwards to the end of the row.
   /// The part the input method has selected has a thicker underline.
   private func markedTextLayer(_ snapshot: FrameSnapshot) -> PreparedGrid? {
-    guard let markedText, !markedText.text.isEmpty, let cursor = snapshot.cursor,
-      let grid = snapshot.grid(cursor.grid), cursor.row < grid.height, cursor.col < grid.width
+    // With no place for the cursor there is none for the text either (SPEC.md REND-11).
+    guard let markedText, !markedText.text.isEmpty,
+      let cursor = Compositor.cursorPlace(snapshot)
     else { return nil }
-    let layout = snapshot.layouts[grid.id]
-    guard layout?.isHidden != true else { return nil }
+    let grid = cursor.grid
 
     let cellWidth = Float(metrics.cellWidth)
     let cellHeight = Float(metrics.cellHeight)
     var layer = PreparedGrid(
-      offset: SIMD2(Float(layout?.col ?? 0) * cellWidth, Float(layout?.row ?? 0) * cellHeight))
+      offset: SIMD2(Float(cursor.gridCol) * cellWidth, Float(cursor.gridRow) * cellHeight))
     let foreground = Self.color(snapshot.defaultColors.foreground)
     let background = Self.color(snapshot.defaultColors.background)
     let top = Float(cursor.row) * cellHeight
@@ -778,16 +778,16 @@ public final class GridRenderer {
 
   /// The quads that draw the cursor, as a layer over its grid (SPEC.md REND-9, REND-11).
   private func cursorLayer(_ snapshot: FrameSnapshot) -> PreparedGrid? {
-    guard cursorDisplay != .hidden, !snapshot.isBusy, let cursor = snapshot.cursor,
-      let grid = snapshot.grid(cursor.grid), cursor.row < grid.height, cursor.col < grid.width
+    // Only a cursor whose grid is shown, at a cell on the screen, is drawn.
+    guard cursorDisplay != .hidden, !snapshot.isBusy,
+      let cursor = Compositor.cursorPlace(snapshot)
     else { return nil }
-    let layout = snapshot.layouts[grid.id]
-    guard layout?.isHidden != true else { return nil }
+    let grid = cursor.grid
 
     let cellWidth = Float(metrics.cellWidth)
     let cellHeight = Float(metrics.cellHeight)
     var layer = PreparedGrid(
-      offset: SIMD2(Float(layout?.col ?? 0) * cellWidth, Float(layout?.row ?? 0) * cellHeight))
+      offset: SIMD2(Float(cursor.gridCol) * cellWidth, Float(cursor.gridRow) * cellHeight))
 
     // The cursor's colours: a highlight id, or with id 0 the default colours swapped. An
     // id nothing has defined counts as 0 (SPEC.md RPC-9): taken as a plain highlight it

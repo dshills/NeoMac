@@ -182,6 +182,87 @@ private func text(_ snapshot: FrameSnapshot, _ row: Int, _ col: Int) -> String? 
   #expect(text(snapshot, 10, 0) == nil)
 }
 
+// REND-11: where the cursor is shown, and when it is not.
+
+@Test func theCursorIsShownOnlyWhileItsGridIsShownAndKeepsItsCellMeanwhile() throws {
+  var screen = try screen()
+  func place() throws -> (row: Int, col: Int)? {
+    try screen.redraw(["flush", []])
+    let snapshot = try #require(screen.output.snapshots.last)
+    return Compositor.cursorPlace(snapshot).map { ($0.screenRow, $0.screenCol) }
+  }
+  // Before any grid_cursor_goto there is no cursor.
+  #expect(try place() == nil)
+  try screen.redraw(["grid_cursor_goto", [1, 2, 3]])
+  #expect(try #require(try place()) == (2, 3))
+
+  // A grid that has not been given a position is not shown, and nor is a cursor on it.
+  try screen.redraw(["grid_resize", [2, 8, 3]], ["grid_cursor_goto", [2, 1, 4]])
+  #expect(try place() == nil)
+  #expect(screen.state.cursor == CursorPosition(grid: 2, row: 1, col: 4))
+  // Placed, the cursor is at its cell of the grid, counted from where the grid is.
+  try screen.redraw(["win_pos", [2, nil, 5, 6, 8, 3]])
+  #expect(try #require(try place()) == (6, 10))
+
+  // Hidden: not shown, position kept. Shown again: at the same cell, with no new
+  // grid_cursor_goto.
+  try screen.redraw(["win_hide", [2]])
+  #expect(try place() == nil)
+  #expect(screen.state.cursor == CursorPosition(grid: 2, row: 1, col: 4))
+  try screen.redraw(["win_pos", [2, nil, 0, 0, 8, 3]])
+  #expect(try #require(try place()) == (1, 4))
+
+  // A grid moved so that the cursor's cell is off the screen: not shown, position kept.
+  try screen.redraw(["win_pos", [2, nil, 9, 0, 8, 3]])
+  #expect(try place() == nil)
+  try screen.redraw(["win_pos", [2, nil, 5, 6, 8, 3]])
+  #expect(try #require(try place()) == (6, 10))
+
+  // A float over the cursor's cell changes nothing: the cursor is drawn over every grid.
+  try screen.redraw(["grid_resize", [3, 6, 4]], float(3, row: 5, col: 8, compindex: 1))
+  #expect(try #require(try place()) == (6, 10))
+}
+
+@Test func aCursorWhoseCellHasGoneIsLostUntilTheNextGridCursorGoto() throws {
+  var screen = try screen()
+  func place() throws -> (row: Int, col: Int)? {
+    try screen.redraw(["flush", []])
+    let snapshot = try #require(screen.output.snapshots.last)
+    return Compositor.cursorPlace(snapshot).map { ($0.screenRow, $0.screenCol) }
+  }
+  try screen.redraw(
+    ["grid_resize", [2, 8, 3]], ["win_pos", [2, nil, 1, 1, 8, 3]],
+    ["grid_cursor_goto", [2, 2, 7]])
+  #expect(try #require(try place()) == (3, 8))
+
+  // A resize that keeps the cell keeps the position, and so does clearing the grid.
+  try screen.redraw(["grid_resize", [2, 9, 4]], ["grid_clear", [2]])
+  #expect(try #require(try place()) == (3, 8))
+  // One that does not, loses it, and growing the grid again does not bring it back.
+  try screen.redraw(["grid_resize", [2, 7, 4]])
+  #expect(try place() == nil)
+  #expect(screen.state.cursor == nil)
+  try screen.redraw(["grid_resize", [2, 9, 4]])
+  #expect(try place() == nil)
+  // A grid_cursor_goto outside the grid is ignored (RPC-9) and does not bring it back.
+  try screen.redraw(["grid_cursor_goto", [2, 4, 0]])
+  #expect(try place() == nil)
+  try screen.redraw(["grid_cursor_goto", [2, 0, 1]])
+  #expect(try #require(try place()) == (1, 2))
+
+  // The grid is closed: the position is lost, and stays lost when a grid of the same
+  // number is made again.
+  try screen.redraw(["win_close", [2]])
+  #expect(try place() == nil)
+  #expect(screen.state.cursor == nil)
+  try screen.redraw(["grid_resize", [2, 8, 3]], ["win_pos", [2, nil, 1, 1, 8, 3]])
+  #expect(try place() == nil)
+  try screen.redraw(["grid_cursor_goto", [2, 0, 0]], ["grid_destroy", [2]])
+  #expect(try place() == nil)
+  try screen.redraw(["grid_cursor_goto", [1, 9, 19]])
+  #expect(try #require(try place()) == (9, 19))
+}
+
 @Test func aGridWithNoPositionYetIsNotShown() throws {
   var screen = try screen()
   try screen.redraw(

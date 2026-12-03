@@ -302,12 +302,9 @@ final class EditorView: NSView {
     shownSnapshot = snapshot
     pendingTimings.flushes.append(contentsOf: flushTimes)
     if let more = timingsForState?(snapshot) { pendingTimings.add(more) }
-    if let cursor = snapshot.cursor {
-      let layout = snapshot.layouts[cursor.grid]
-      cursorCell = (cursor.row + (layout?.row ?? 0), cursor.col + (layout?.col ?? 0))
-    } else {
-      cursorCell = nil
-    }
+    // A cursor that is not shown has no cell: an input method's window then stands at
+    // the view's top-left cell (SPEC.md IME-4, REND-11).
+    cursorCell = Compositor.cursorPlace(snapshot).map { ($0.screenRow, $0.screenCol) }
     let background = snapshot.defaultColors.background
     metalLayer.backgroundColor = CGColor(
       srgbRed: CGFloat(background.red) / 255, green: CGFloat(background.green) / 255,
@@ -391,6 +388,7 @@ final class EditorView: NSView {
     else {
       // Nothing to draw into just now. The display link tries again at each refresh
       // until there is, so what is waiting to be shown is not left waiting.
+      PerfLog.shared?.record("FrameFailed", 1)
       displayLink?.isPaused = false
       return
     }
@@ -402,6 +400,7 @@ final class EditorView: NSView {
     guard renderer.encode(into: drawable.texture, commandBuffer: commandBuffer) else {
       // The frame could not be made. Nothing is presented, so the window keeps what it
       // shows, and the display link tries again (SPEC.md REND-17).
+      PerfLog.shared?.record("FrameFailed", 1)
       displayLink?.isPaused = false
       return
     }
@@ -480,6 +479,7 @@ final class EditorView: NSView {
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
           guard let self else { return }
+          PerfLog.shared?.record("FrameFailed", 1)
           // A failure that lasts comes round at every refresh; the log hears of it once
           // a second.
           let now = CACurrentMediaTime()
