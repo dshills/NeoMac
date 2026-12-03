@@ -71,7 +71,10 @@ public final class InMemoryTransport: Transport, @unchecked Sendable {
     guard !writesFail else { throw WriteFailed() }
     written.append(contentsOf: bytes)
     writes += 1
-    guard let responder else { return }
+    // A peer that has closed its end answers nothing more. Without this a reply could
+    // reach the reader after the end of the stream was announced and before it was
+    // read, which no real connection does.
+    guard let responder, !ended else { return }
     writtenDecoder.feed(bytes)
     while let message = try? writtenDecoder.next() {
       for reply in responder(message) {

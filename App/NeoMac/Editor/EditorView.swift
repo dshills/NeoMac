@@ -59,6 +59,12 @@ final class EditorView: NSView {
   private(set) var cursorCell: (row: Int, col: Int)?
   /// The frame last given to the view.
   private(set) var shownSnapshot: FrameSnapshot?
+  /// The state that says what lies at a point: `shownSnapshot`, unless it is a previous
+  /// server's. After a handover the old picture stays up until the new server's first
+  /// flush, but its grids are no longer anyone's: a click there is over nothing
+  /// (SPEC.md MOUSE-3, PROC-1).
+  var stateShown: FrameSnapshot? { shownIsPreviousServers ? nil : shownSnapshot }
+  private var shownIsPreviousServers = false
 
   private let metalLayer = CAMetalLayer()
   private var displayLink: CADisplayLink?
@@ -300,6 +306,7 @@ final class EditorView: NSView {
   func show(_ snapshot: FrameSnapshot, flushTimes: [FlushTime] = []) {
     renderer.setSnapshot(snapshot)
     shownSnapshot = snapshot
+    shownIsPreviousServers = false
     pendingTimings.flushes.append(contentsOf: flushTimes)
     if let more = timingsForState?(snapshot) { pendingTimings.add(more) }
     // A cursor that is not shown has no cell: an input method's window then stands at
@@ -616,6 +623,8 @@ final class EditorView: NSView {
   func resetForNewServer() {
     modeName = "normal"
     mouseEnabled = false
+    shownIsPreviousServers = true
+    cursorCell = nil
     mouse = MouseTracker()
     scrollAccumulator.reset()
     discardMarkedText()

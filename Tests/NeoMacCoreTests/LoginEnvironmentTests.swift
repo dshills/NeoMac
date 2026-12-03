@@ -178,17 +178,53 @@ private let own = ["PATH": "/usr/bin:/bin", "OWN": "yes"]
   #expect(results.1 == ["PATH": "/login"])
   #expect(runs.load(ordering: .relaxed) == 1)
   // It succeeded: no warning is due.
-  #expect(await source.takeWarning() == false)
+  #expect(source.takeWarning() == false)
 }
 
 @Test func aFailedCaptureGivesOneWarning() async {
   let source = LoginEnvironmentSource { .init(environment: ["PATH": "/own"], succeeded: false) }
   // Nothing has asked for the environment yet, so nothing has failed.
-  #expect(await source.takeWarning() == false)
+  #expect(source.takeWarning() == false)
   #expect(await source.environment(for: .app) == ["PATH": "/own"])
-  #expect(await source.takeWarning())
-  #expect(await source.takeWarning() == false)
+  #expect(source.takeWarning())
+  #expect(source.takeWarning() == false)
   #expect(LoginEnvironmentSource.warningText.contains("login shell"))
+}
+
+// ENV-3: which window shows the warning.
+
+@Test func theWarningIsForAWindowThatUsedTheAppsEnvironmentAndNeverForOneFromTheTool() async {
+  let source = LoginEnvironmentSource { .init(environment: ["PATH": "/own"], succeeded: false) }
+  let tool = LoginEnvironmentSource.Origin.commandLine(environment: ["PATH": "/caller"])
+  // A window from the tool is open first. Nothing has been captured, and nothing is due.
+  #expect(await source.environment(for: tool) == ["PATH": "/caller"])
+  #expect(source.takeWarning(forWindowFrom: tool) == false)
+  #expect(!source.hasStarted)
+
+  // The capture fails for a later window from the app. A window from the tool that
+  // attaches after that is still not the one to say so; the app's window is.
+  #expect(await source.environment(for: .app) == ["PATH": "/own"])
+  #expect(source.takeWarning(forWindowFrom: tool) == false)
+  #expect(source.takeWarning(forWindowFrom: .app))
+  #expect(source.takeWarning(forWindowFrom: .app) == false)
+}
+
+@Test func theWarningWaitsForAWindowToAskAndIsNotDueWhileTheCaptureRuns() async {
+  let gate = AsyncStream<Void>.makeStream()
+  let source = LoginEnvironmentSource {
+    for await _ in gate.stream { break }
+    return .init(environment: ["PATH": "/own"], succeeded: false)
+  }
+  // The capture is running: nothing has failed yet, and asking does not wait for it.
+  source.start()
+  #expect(source.takeWarning(forWindowFrom: .app) == false)
+  gate.continuation.yield()
+  // A window from the app has the capture's result before its server starts. If that
+  // window never attaches it never asks, and the warning is still there for the next.
+  _ = await source.environment(for: .app)
+  _ = await source.environment(for: .app)
+  #expect(source.takeWarning(forWindowFrom: .app))
+  #expect(source.takeWarning(forWindowFrom: .app) == false)
 }
 
 /// ENV-4: a launch by the command-line tool, with every window from the tool, never runs
@@ -215,7 +251,7 @@ private let own = ["PATH": "/usr/bin:/bin", "OWN": "yes"]
   try await Task.sleep(for: .milliseconds(200))
   #expect(!source.hasStarted)
   #expect(!stubs.exists("ran"))
-  #expect(await source.takeWarning() == false)
+  #expect(source.takeWarning() == false)
 
   // The first window that is not from the tool does run it.
   #expect(await source.environment(for: .app) == ["PATH": "/login/bin"])

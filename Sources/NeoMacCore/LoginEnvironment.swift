@@ -248,6 +248,8 @@ public final class LoginEnvironmentSource: Sendable {
 
   private struct State {
     var task: Task<LoginEnvironment.Capture, Never>?
+    /// What the capture gave, once it has finished.
+    var result: LoginEnvironment.Capture?
     var warningGiven = false
   }
 
@@ -277,10 +279,19 @@ public final class LoginEnvironmentSource: Sendable {
     state.withLock { state in
       if let task = state.task { return task }
       let run = run
-      let task = Task { await run() }
+      let task = Task {
+        // Holds the source until the capture has finished, which its time limit bounds.
+        let result = await run()
+        self.record(result)
+        return result
+      }
       state.task = task
       return task
     }
+  }
+
+  private func record(_ result: LoginEnvironment.Capture) {
+    state.withLock { $0.result = result }
   }
 
   /// Where a window comes from, which decides its server's environment (ENV-1).
@@ -299,14 +310,25 @@ public final class LoginEnvironmentSource: Sendable {
     }
   }
 
-  /// True once, when the capture has finished and failed: the first editor window then
-  /// shows a warning (ENV-3). False before the capture has finished, when it succeeded,
-  /// when it was never started, and every time after the first true.
-  public func takeWarning() async -> Bool {
-    guard let task = state.withLock({ $0.task }) else { return false }
-    guard await task.value.succeeded == false else { return false }
+  /// True once, when the capture has finished and failed: the window asking then shows a
+  /// warning (ENV-3). False while the capture has not finished or was never started, when
+  /// it succeeded, and every time after the first true.
+  ///
+  /// Only a window whose server was started with the app's own environment because the
+  /// capture failed is told: one from the `neomac` tool brought its own environment, did
+  /// not depend on the capture, and is never the one to show the warning, even when it
+  /// is the first window to open.
+  ///
+  /// It does not wait. A window from the app has waited for the capture already, in
+  /// `environment(for:)`, before its server was started; so a window that asks when its
+  /// attach returns is answered then and there, and of two such windows the one whose
+  /// attach returns first shows the warning.
+  public func takeWarning(forWindowFrom origin: Origin = .app) -> Bool {
+    if case .commandLine = origin { return false }
     return state.withLock { state in
-      if state.warningGiven { return false }
+      guard let result = state.result, !result.succeeded, !state.warningGiven else {
+        return false
+      }
       state.warningGiven = true
       return true
     }

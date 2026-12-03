@@ -18,7 +18,7 @@ extension EditorView {
   /// The grid cell under the pointer: that of the top-most grid there that takes mouse
   /// events. Nil over no grid, such as the padding beside the last column (MOUSE-3).
   private func gridCell(of event: NSEvent) -> GridCell? {
-    guard let snapshot = shownSnapshot else { return nil }
+    guard let snapshot = stateShown else { return nil }
     let position = screenCell(of: event)
     guard
       let hit = Compositor.hit(snapshot, row: position.row, col: position.col, forMouse: true)
@@ -28,7 +28,7 @@ extension EditorView {
 
   /// The cell of `grid` nearest the pointer, for a drag or release that has left it.
   private func nearestCell(of event: NSEvent, inGrid grid: Int) -> (row: Int, col: Int)? {
-    guard let snapshot = shownSnapshot,
+    guard let snapshot = stateShown,
       let positioned = Compositor.order(snapshot).first(where: { $0.grid.id == grid })
     else { return nil }
     let position = screenCell(of: event)
@@ -39,7 +39,7 @@ extension EditorView {
 
   /// The URL of the highlight of the cell under the pointer, when it has one.
   private func linkText(at event: NSEvent) -> String? {
-    guard let snapshot = shownSnapshot else { return nil }
+    guard let snapshot = stateShown else { return nil }
     let position = screenCell(of: event)
     guard let hit = Compositor.hit(snapshot, row: position.row, col: position.col),
       let grid = snapshot.grid(hit.grid)

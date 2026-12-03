@@ -50,6 +50,21 @@ import Testing
   #expect(GuiFont.parse("Menlo:h0") == [GuiFontEntry(name: "Menlo", size: 6)])
 }
 
+@Test func aSizeIsDigitsWithAtMostOnePointBetweenThem() {
+  // Leading zeros and any number of digits are allowed; the value is then clamped.
+  #expect(GuiFont.parse("Menlo:h012") == [GuiFontEntry(name: "Menlo", size: 12)])
+  #expect(GuiFont.parse("Menlo:h0012.50") == [GuiFontEntry(name: "Menlo", size: 12.5)])
+  #expect(GuiFont.parse("Menlo:h0.0") == [GuiFontEntry(name: "Menlo", size: 6)])
+  #expect(GuiFont.parse("Menlo:h13.999") == [GuiFontEntry(name: "Menlo", size: 13.999)])
+  let many = String(repeating: "9", count: 400)
+  #expect(GuiFont.parse("Menlo:h\(many)") == [GuiFontEntry(name: "Menlo", size: 72)])
+  #expect(GuiFont.parse("Menlo:h\(many).\(many)") == [GuiFontEntry(name: "Menlo", size: 72)])
+  #expect(GuiFont.parse("Menlo:h0.\(many)") == [GuiFontEntry(name: "Menlo", size: 6)])
+  // Spaces around an entry are dropped; one inside it belongs to the name.
+  #expect(GuiFont.parse("  Menlo:h12  ") == [GuiFontEntry(name: "Menlo", size: 12)])
+  #expect(GuiFont.parse("Menlo :h12") == [GuiFontEntry(name: "Menlo ", size: 12)])
+}
+
 @Test func anEntryThatDoesNotMatchTheFormIsNotValid() {
   let malformed = [
     ":h14",  // no name
@@ -61,6 +76,14 @@ import Testing
     "Menlo:h12.",
     "Menlo:h.5",
     "Menlo:h1.2.3",
+    "Menlo:h+12",
+    "Menlo:h 12",  // a space is not part of a size
+    "Menlo:h１２",  // digits other than 0 to 9
+    "Menlo:h12٫5",  // a decimal mark other than the full stop
+    "Menlo:h0x10",
+    "Menlo:hinf",
+    "Menlo:H12",  // the letters are lower case only
+    "Menlo:h12: b",
     "Menlo:w10",  // a field that is none of h, b, i
     "Menlo:14",
     "Menlo:",

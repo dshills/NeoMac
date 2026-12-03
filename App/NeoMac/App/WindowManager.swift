@@ -110,7 +110,7 @@ final class WindowManager {
       return .failed(refuse("Neovim cannot be started", "\(error)", telling: refused))
     }
 
-    let outcome = makeWindow(.spawned(server), refused: refused) {
+    let outcome = makeWindow(.spawned(server), from: request.origin, refused: refused) {
       server.transport.close()
       server.child.terminate()
     }
@@ -120,7 +120,8 @@ final class WindowManager {
 
   /// Creates the window for a server and starts attaching to it.
   private func makeWindow(
-    _ origin: EditorWindowController.Origin, refused: Refusal?, onFailure cleanUp: () -> Void
+    _ origin: EditorWindowController.Origin, from source: LoginEnvironmentSource.Origin? = nil,
+    refused: Refusal?, onFailure cleanUp: () -> Void
   ) -> OpenOutcome {
     guard let device = MTLCreateSystemDefaultDevice() else {
       cleanUp()
@@ -136,14 +137,18 @@ final class WindowManager {
       controller.isAddressInUse = { [weak self] address, asking in
         self?.controller(attachedTo: address, otherThan: asking) != nil
       }
+      // Once per launch, in the first window to attach whose server was started with the
+      // app's own environment because the capture failed (SPEC.md ENV-3). A window for an
+      // external server has no `source` and never asks; one from the tool is refused the
+      // warning. A window asks at its first attach only: after a handover it is on a
+      // server that NeoMac did not start. Nothing is waited for between asking and
+      // sending, so the window is still attached to that server when the warning goes.
+      var hasAsked = source == nil
       controller.onAttached = { [weak self, weak controller] in
-        guard let self, let controller else { return }
-        // Once per launch, in the first window to come up after the capture failed
-        // (SPEC.md ENV-3).
-        Task {
-          if await self.loginEnvironment.takeWarning() {
-            controller.echoWarning(LoginEnvironmentSource.warningText)
-          }
+        guard let self, let controller, let source, !hasAsked else { return }
+        hasAsked = true
+        if self.loginEnvironment.takeWarning(forWindowFrom: source) {
+          controller.echoWarning(LoginEnvironmentSource.warningText)
         }
       }
       controllers.append(controller)
