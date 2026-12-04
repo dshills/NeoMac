@@ -57,11 +57,7 @@ let client = CLIClient(
     return version
   })
 
-exit(
-  client.run(
-    arguments: Array(CommandLine.arguments.dropFirst()),
-    cwd: FileManager.default.currentDirectoryPath,
-    environment: ProcessInfo.processInfo.environment, started: started))
+exit(client.run(input: .current(), started: started))
 
 /// The launch's error, handed from the completion handler to the thread that waits.
 final class LaunchFailure: @unchecked Sendable {

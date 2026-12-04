@@ -35,6 +35,7 @@ private struct Outcome {
 private func runTool(
   _ arguments: [String], socket: String, acceptTimeout: Duration = .seconds(5),
   cwd: String = "/work", environment: [String: String] = ["PATH": "/caller/bin"],
+  input: CLIInput? = nil,
   launch: @escaping @Sendable () -> String? = { "the app is not to be launched in this test" }
 ) async -> Outcome {
   let output = Mutex<[String]>([])
@@ -50,7 +51,8 @@ private func runTool(
     standardOutput: { line in output.withLock { $0.append(line) } },
     standardError: { line in errors.withLock { $0.append(line) } })
   let status = await Task.detached {
-    client.run(arguments: arguments, cwd: cwd, environment: environment)
+    if let input { return client.run(input: input) }
+    return client.run(arguments: arguments, cwd: cwd, environment: environment)
   }.value
   return Outcome(
     status: status, output: output.withLock { $0 }, errors: errors.withLock { $0 },
@@ -285,6 +287,198 @@ func aReplyTheToolCannotReadExitsWith69(reply: String) async throws {
       == ["neomac: --server cannot be combined with files", CLICommand.synopsis])
 }
 
+// MARK: - What the tool was started with, as bytes (CLI-10)
+
+/// The tool's input, from text and from bytes that are not text.
+private func input(
+  _ arguments: [[UInt8]], cwd: [UInt8] = Array("/work".utf8),
+  environment: [[UInt8]] = [Array("PATH=/caller/bin".utf8)]
+) -> CLIInput {
+  CLIInput(arguments: arguments, cwd: cwd, environment: environment)
+}
+
+@Test func anEnvironmentEntryThatIsNotUTF8IsLeftOutAndTheRestIsRead() {
+  let read = CLIInput.environment(from: [
+    Array("PATH=/caller/bin".utf8),
+    Array("VALUE=a".utf8) + [0xFF] + Array("b".utf8),
+    Array("NA".utf8) + [0xFE] + Array("ME=x".utf8),
+    Array("LATIN=caf".utf8) + [0xE9],
+    Array("ACCENT=café".utf8),
+    Array("EMPTY=".utf8),
+    Array("TWO=a=b".utf8),
+    Array("NOEQUALS".utf8),
+    Array("=noname".utf8),
+  ])
+  #expect(
+    read.entries
+      == ["PATH": "/caller/bin", "ACCENT": "café", "EMPTY": "", "TWO": "a=b"])
+  // Named in the order met, what is not UTF-8 in a name showing as U+FFFD.
+  #expect(read.leftOut == ["VALUE", "NA\u{FFFD}ME", "LATIN"])
+}
+
+@Test func aNameIsItsBytesAndIsShownWithNothingThatCouldDriveATerminal() {
+  // A name that is text and has U+FFFD in it is another name than the one whose bytes
+  // are shown that way: the first is sent, the second left out.
+  let read = CLIInput.environment(from: [
+    Array("A".utf8) + [0xFF] + Array("=bytes".utf8),
+    Array("A\u{FFFD}=text".utf8),
+  ])
+  #expect(read.entries == ["A\u{FFFD}": "text"])
+  #expect(read.leftOut == ["A\u{FFFD}"])
+
+  // Two names that are one text in different bytes: the first is sent and the other
+  // named, since the request holds one variable of a name.
+  let composed = CLIInput.environment(from: [
+    Array("CAF\u{C9}=one".utf8), Array("CAFE\u{301}=two".utf8),
+  ])
+  #expect(composed.entries.count == 1 && composed.entries["CAF\u{C9}"] == "one")
+  #expect(composed.leftOut.isEmpty && composed.sameAsEarlier.count == 1)
+  #expect(composed.sameAsEarlier.first.map { Array($0.utf8) } == Array("CAFE\u{301}".utf8))
+  // One that is left out for its bytes does not keep the other from being sent.
+  let firstBad = CLIInput.environment(from: [
+    Array("CAF\u{C9}=".utf8) + [0xFF], Array("CAFE\u{301}=two".utf8),
+  ])
+  #expect(firstBad.entries.count == 1 && firstBad.entries["CAFE\u{301}"] == "two")
+  #expect(firstBad.leftOut.count == 1 && firstBad.sameAsEarlier.isEmpty)
+
+  // An escape sequence in a name left out, or in an argument refused, is not printed.
+  let escape = Array("\u{1B}[2J".utf8)
+  let named = CLIInput.environment(from: [escape + Array("X\u{7F}\u{9B}=".utf8) + [0xFF]])
+  #expect(named.leftOut == ["\u{FFFD}[2JX\u{FFFD}\u{FFFD}"])
+  let refused = CLIInput(arguments: [escape + [0xFF]], cwd: [], environment: [])
+  #expect(
+    refused.unsendable
+      == "the argument \"\u{FFFD}[2J\u{FFFD}\" is not valid UTF-8, so it cannot be given to NeoMac")
+}
+
+@Test func ofTwoEntriesWithOneNameTheLaterDecidesWhetherItIsSent() {
+  let bad = Array("NAME=".utf8) + [0xFF]
+  let good = Array("NAME=good".utf8)
+  let laterGood = CLIInput.environment(from: [bad, good])
+  #expect(laterGood.entries == ["NAME": "good"] && laterGood.leftOut.isEmpty)
+  let laterBad = CLIInput.environment(from: [good, bad])
+  #expect(laterBad.entries.isEmpty && laterBad.leftOut == ["NAME"])
+  // Named once, however many entries of the name could not be sent.
+  #expect(CLIInput.environment(from: [bad, bad]).leftOut == ["NAME"])
+}
+
+@Test func entriesLeftOutAreNamedInOneLineAndTheRequestStillGoes() async throws {
+  let place = Place()
+  let received = Received()
+  let listening = try server(at: place, received: received) { _, connection in
+    connection.send(.accepted)
+    connection.close()
+  }
+  defer { listening.stop() }
+  let environment = [
+    Array("PATH=/caller/bin".utf8), Array("ONE=".utf8) + [0xFF], Array("TWO=".utf8) + [0xC0],
+  ]
+
+  let opened = await runTool(
+    [], socket: place.socket, input: input([Array("notes.txt".utf8)], environment: environment))
+  #expect(opened.status == 0)
+  #expect(
+    opened.errors == ["neomac: left out of Neovim's environment, not being valid UTF-8: ONE, TWO"])
+  #expect(received.all.first?.env == ["PATH": "/caller/bin"])
+  #expect(received.all.first?.files == ["/work/notes.txt"])
+
+  // A name that is an earlier one's text in other bytes has a line of its own.
+  let twice = await runTool(
+    [], socket: place.socket,
+    input: input(
+      [], environment: environment + [Array("N\u{C9}=one".utf8), Array("NE\u{301}=two".utf8)]))
+  #expect(twice.status == 0 && twice.errors.count == 2)
+  #expect(
+    twice.errors.last
+      == "neomac: left out of Neovim's environment, an earlier variable having the same "
+      + "name in other bytes: NE\u{301}")
+  #expect(received.all.last?.env == ["PATH": "/caller/bin", "N\u{C9}": "one"])
+
+  // A connect request's environment is not used, so nothing is said of it.
+  let connected = await runTool(
+    [], socket: place.socket,
+    input: input([Array("--server".utf8), Array("/tmp/s".utf8)], environment: environment))
+  #expect(connected.status == 0 && connected.errors.isEmpty)
+  #expect(received.all.last?.env == ["PATH": "/caller/bin"])
+}
+
+@Test func anAddressThatALaterServerReplacedIsNotExamined() async throws {
+  let place = Place()
+  let received = Received()
+  let listening = try server(at: place, received: received) { _, connection in
+    connection.send(.accepted)
+    connection.close()
+  }
+  defer { listening.stop() }
+  let bad = Array("/tmp/".utf8) + [0xFF]
+  let option = Array("--server".utf8)
+
+  let twoWords = await runTool(
+    [], socket: place.socket, input: input([option, bad, option, Array("/tmp/s".utf8)]))
+  #expect(twoWords.status == 0 && twoWords.errors.isEmpty)
+  let oneWord = await runTool(
+    [], socket: place.socket,
+    input: input([Array("--server=".utf8) + bad, Array("--server=/tmp/t".utf8)]))
+  #expect(oneWord.status == 0 && oneWord.errors.isEmpty)
+  #expect(received.all.map(\.server) == ["/tmp/s", "/tmp/t"])
+
+  // After `--` the words are Neovim's, and none of them is an address.
+  let passed = CLIInput(
+    arguments: [Array("--".utf8), option, bad, option, Array("x".utf8)], cwd: [],
+    environment: [])
+  #expect(passed.replacedAddresses.isEmpty && passed.unsendable != nil)
+}
+
+@Test func anArgumentOrWorkingDirectoryThatIsNotUTF8StopsTheToolWith64() async {
+  let place = Place()
+  let bad = Array("fil".utf8) + [0xFF] + Array("e.txt".utf8)
+  let environment = [Array("ONE=".utf8) + [0xFF]]
+
+  // The first such argument is named; nothing is said of the environment, since
+  // nothing is sent.
+  let file = await runTool(
+    [], socket: place.socket,
+    input: input([Array("a.txt".utf8), bad, [0xFE]], environment: environment))
+  #expect(file.status == 64 && file.launches == 0 && file.output.isEmpty)
+  #expect(
+    file.errors == [
+      "neomac: the argument \"fil\u{FFFD}e.txt\" is not valid UTF-8, "
+        + "so it cannot be given to NeoMac"
+    ])
+
+  let passed = await runTool(
+    [], socket: place.socket, input: input([Array("--".utf8), Array("-c".utf8), bad]))
+  #expect(passed.status == 64 && passed.launches == 0)
+
+  let address = await runTool(
+    [], socket: place.socket, input: input([Array("--server".utf8), bad]))
+  #expect(address.status == 64 && address.launches == 0)
+  let later = await runTool(
+    [], socket: place.socket,
+    input: input([Array("--server=/tmp/s".utf8), Array("--server=".utf8) + bad]))
+  #expect(later.status == 64 && later.launches == 0)
+
+  let directory = await runTool(
+    [], socket: place.socket,
+    input: input([Array("a.txt".utf8)], cwd: Array("/work/".utf8) + [0xFF]))
+  #expect(directory.status == 64 && directory.launches == 0)
+  #expect(
+    directory.errors == [
+      "neomac: the working directory \"/work/\u{FFFD}\" is not valid UTF-8, "
+        + "so it cannot be given to NeoMac"
+    ])
+
+  // Help, the version and a usage error come first, as with any other arguments.
+  let help = await runTool([], socket: place.socket, input: input([bad, Array("--help".utf8)]))
+  #expect(help.status == 0 && help.errors.isEmpty)
+  let version = await runTool([], socket: place.socket, input: input([bad, Array("-V".utf8)]))
+  #expect(version.status == 0 && version.output == ["NeoMac 9.8.7"])
+  let usage = await runTool(
+    [], socket: place.socket, input: input([bad, Array("--nonsense".utf8)]))
+  #expect(usage.status == 64)
+  #expect(usage.errors.last == CLICommand.synopsis)
+}
+
 // MARK: - The app's side against anything that connects
 
 /// Connects, writes `bytes`, optionally closes, and returns the reply frame if one comes.
@@ -452,12 +646,20 @@ private func builtTool() throws -> URL {
   return tool
 }
 
+/// Runs the tool as built. With `shell`, `/bin/sh` runs those commands first and then
+/// becomes the tool, which is how it is given an environment or arguments that are not
+/// text: `Process` takes only strings.
 private func runBuiltTool(
-  _ arguments: [String], socket: String, directory: String? = nil
+  _ arguments: [String], socket: String, directory: String? = nil, shell: String? = nil
 ) async throws -> (status: Int32, output: String, errors: String) {
   let process = Process()
-  process.executableURL = try builtTool()
-  process.arguments = arguments
+  if let shell {
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["-c", shell + "\nexec \"$0\" \"$@\"", try builtTool().path] + arguments
+  } else {
+    process.executableURL = try builtTool()
+    process.arguments = arguments
+  }
   var environment = ProcessInfo.processInfo.environment
   environment["NEOMAC_CLI_SOCKET"] = socket
   environment["NEOMAC_TEST_MARK"] = "from the caller"
@@ -507,6 +709,38 @@ private func runBuiltTool(
   #expect(request.files == [directory + "/notes.txt"])
   #expect(request.nvimArguments == ["-u", "NONE"])
   #expect(request.env["NEOMAC_TEST_MARK"] == "from the caller")
+}
+
+@Test func theBuiltToolLeavesOutWhatIsNotUTF8InItsEnvironmentAndRefusesSuchAnArgument()
+  async throws
+{
+  let place = Place()
+  let received = Received()
+  let listening = try server(at: place, received: received) { _, connection in
+    connection.send(.accepted)
+    connection.close()
+  }
+  defer { listening.stop() }
+
+  let opened = try await runBuiltTool(
+    ["notes.txt"], socket: place.socket,
+    shell: #"export NEOMAC_TEST_BYTES="$(printf 'a\377b')""#)
+  #expect(opened.status == 0)
+  #expect(
+    opened.errors
+      == "neomac: left out of Neovim's environment, not being valid UTF-8: NEOMAC_TEST_BYTES\n")
+  let request = try #require(received.all.first)
+  #expect(request.env["NEOMAC_TEST_BYTES"] == nil)
+  #expect(request.env["NEOMAC_TEST_MARK"] == "from the caller")
+
+  let refused = try await runBuiltTool(
+    [], socket: place.socket, shell: #"set -- "$(printf 'f\377.txt')""#)
+  #expect(refused.status == 64)
+  #expect(
+    refused.errors
+      == "neomac: the argument \"f\u{FFFD}.txt\" is not valid UTF-8, "
+      + "so it cannot be given to NeoMac\n")
+  #expect(received.all.count == 1)
 }
 
 @Test func theBuiltToolPrintsHelpAndVersionAndRefusesBadUsage() async throws {

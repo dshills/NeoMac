@@ -34,13 +34,33 @@ public struct CLIClient: Sendable {
     self.standardError = standardError
   }
 
+  /// Runs the tool on what the process was started with, as bytes (CLI-10): an
+  /// environment entry that is not valid UTF-8 is left out and named, and an argument
+  /// or a working directory that is not stops the tool before it reaches the app.
+  /// - Parameters:
+  ///   - started: when the tool started; the accept deadline counts from here.
+  /// - Returns: the exit status.
+  public func run(input: CLIInput, started: ContinuousClock.Instant = .now) -> Int32 {
+    let environment = CLIInput.environment(from: input.environment)
+    return run(
+      arguments: input.arguments.map(CLIInput.decoded), cwd: CLIInput.decoded(input.cwd),
+      environment: environment.entries, leftOut: environment.leftOut,
+      sameAsEarlier: environment.sameAsEarlier,
+      unsendable: input.unsendable, started: started)
+  }
+
   /// Runs the tool.
   /// - Parameters:
   ///   - arguments: the arguments after the program name.
+  ///   - leftOut: the names of environment variables that are not valid UTF-8.
+  ///   - sameAsEarlier: the names of those that an earlier one's name, the same text in
+  ///     other bytes, keeps out of the request.
+  ///   - unsendable: why no request can be made from what the tool was given, if so.
   ///   - started: when the tool started; the accept deadline counts from here.
   /// - Returns: the exit status.
   public func run(
     arguments: [String], cwd: String, environment: [String: String],
+    leftOut: [String] = [], sameAsEarlier: [String] = [], unsendable: String? = nil,
     started: ContinuousClock.Instant = .now
   ) -> Int32 {
     let command = CLICommand.parse(arguments)
@@ -58,8 +78,24 @@ public struct CLIClient: Sendable {
     case .open, .connect:
       break
     }
+    // Help, the version and a usage error come first, whatever else is wrong (CLI-8).
+    if let unsendable {
+      standardError("neomac: \(unsendable)")
+      return CLIExitStatus.usage
+    }
     guard let request = CLIRequest.make(for: command, cwd: cwd, env: environment) else {
       return CLIExitStatus.usage
+    }
+    // Only a spawned server is given the environment, so only then is the loss told.
+    if request.action == .open, !leftOut.isEmpty {
+      standardError(
+        "neomac: left out of Neovim's environment, not being valid UTF-8: "
+          + leftOut.joined(separator: ", "))
+    }
+    if request.action == .open, !sameAsEarlier.isEmpty {
+      standardError(
+        "neomac: left out of Neovim's environment, an earlier variable having the same "
+          + "name in other bytes: " + sameAsEarlier.joined(separator: ", "))
     }
     let deadline = started + acceptTimeout
 

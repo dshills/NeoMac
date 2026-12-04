@@ -240,6 +240,10 @@ shell's environment:
 neomac README.md Package.swift
 ```
 
+An environment variable whose name or value is not valid UTF-8 cannot be passed on:
+`neomac` leaves it out and says so on standard error. A file name or other argument that
+is not valid UTF-8 is refused, with exit status 64.
+
 Use NeoMac where a program waits for an editor to finish, such as Git:
 
 ```bash
