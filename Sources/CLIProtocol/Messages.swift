@@ -140,6 +140,20 @@ public struct CLIRequest: Equatable, Sendable {
     guard let action = Action(rawValue: actionName) else {
       return reject("the action \"\(actionName)\" is not known")
     }
+    // A string with a NUL character in it cannot be handed to a process as an argument,
+    // a path or an environment entry: it would be cut short there without a word. The
+    // tool never sends one, since its own arguments and environment cannot hold one.
+    func hasNUL(_ text: String) -> Bool { text.unicodeScalars.contains { $0.value == 0 } }
+    let fieldsWithNUL: [(name: String, found: Bool)] = [
+      ("cwd", hasNUL(cwd)),
+      ("env", env.contains { hasNUL($0.key) || hasNUL($0.value) }),
+      ("files", files.contains(where: hasNUL)),
+      ("nvim_args", nvimArguments.contains(where: hasNUL)),
+      ("server", hasNUL(server)),
+    ]
+    if let field = fieldsWithNUL.first(where: \.found) {
+      return reject("\"\(field.name)\" has a NUL character in it")
+    }
     guard cwd.hasPrefix("/") else { return reject("\"cwd\" is not an absolute path") }
 
     switch action {

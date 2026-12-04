@@ -144,6 +144,40 @@ func aFieldOfTheWrongTypeIsRejectedNamingIt(field: String, value: String) throws
   #expect(rejection(request(["action": "\"\""])) == "the action \"\" is not known")
 }
 
+@Test func aStringWithANULCharacterIsRejectedNamingItsField() {
+  // CLI-12: such a string cannot reach a process whole.
+  #expect(rejection(request(["cwd": "\"/wo\\u0000rk\""])) == "\"cwd\" has a NUL character in it")
+  #expect(
+    rejection(request(["env": "{\"PATH\":\"/usr/bin\\u0000:/evil\"}"]))
+      == "\"env\" has a NUL character in it")
+  #expect(
+    rejection(request(["env": "{\"PA\\u0000TH\":\"/usr/bin\"}"]))
+      == "\"env\" has a NUL character in it")
+  #expect(
+    rejection(request(["files": "[\"/ok\",\"/work/a.txt\\u0000.sh\"]"]))
+      == "\"files\" has a NUL character in it")
+  #expect(
+    rejection(request(["nvim_args": "[\"-u\",\"NONE\\u0000\"]"]))
+      == "\"nvim_args\" has a NUL character in it")
+  #expect(
+    rejection(
+      request([
+        "action": "\"connect\"", "files": "[]", "server": "\"/tmp/a\\u0000.sock\"",
+      ])) == "\"server\" has a NUL character in it")
+  // Of several, the first field in the order cwd, env, files, nvim_args, server; and the
+  // check comes before whether a path is absolute.
+  #expect(
+    rejection(
+      request([
+        "cwd": "\"rel\\u0000\"", "files": "[\"rel\\u0000\"]", "nvim_args": "[\"\\u0000\"]",
+      ])) == "\"cwd\" has a NUL character in it")
+  #expect(
+    rejection(request(["cwd": "\"rel\"", "files": "[\"/a\\u0000\"]"]))
+      == "\"files\" has a NUL character in it")
+  // Any other control character is a string like any other.
+  #expect(rejection(request(["files": "[\"/work/a\\u0001\\n.txt\"]"])) == nil)
+}
+
 @Test func pathsThatAreNotAbsoluteAreRejected() {
   #expect(rejection(request(["cwd": "\"work\""])) == "\"cwd\" is not an absolute path")
   #expect(rejection(request(["cwd": "\"\""])) == "\"cwd\" is not an absolute path")
@@ -228,6 +262,10 @@ func aReplyThatIsNotOneOfTheThreeIsNotUnderstood(text: String) {
   faults["server"] = "\"/tmp/s\""
   #expect(try reason() == "the action \"quit\" is not known")
   faults["action"] = "\"open\""
+  // A NUL character anywhere comes before what the paths are.
+  faults["nvim_args"] = "[\"-R\\u0000\"]"
+  #expect(try reason() == "\"nvim_args\" has a NUL character in it")
+  faults["nvim_args"] = "[\"-R\"]"
   #expect(try reason() == "\"cwd\" is not an absolute path")
   faults["cwd"] = "\"/work\""
   // For open: a server before a relative file.
