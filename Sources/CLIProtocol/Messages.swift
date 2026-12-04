@@ -154,6 +154,13 @@ public struct CLIRequest: Equatable, Sendable {
     if let field = fieldsWithNUL.first(where: \.found) {
       return reject("\"\(field.name)\" has a NUL character in it")
     }
+    // An environment entry is `NAME=value`, divided at the first `=`: a name that is
+    // empty or has one in it would reach the server as another variable. The tool never
+    // sends one.
+    // By its byte: as text, an `=` with a combining mark after it is another character.
+    if env.keys.contains(where: { $0.isEmpty || $0.utf8.contains(UInt8(ascii: "=")) }) {
+      return reject("\"env\" has a name that is empty or has \"=\" in it")
+    }
     guard cwd.hasPrefix("/") else { return reject("\"cwd\" is not an absolute path") }
 
     switch action {

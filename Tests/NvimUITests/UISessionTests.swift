@@ -375,6 +375,34 @@ func aSupportedApiLevelIsAccepted(level: Int) async throws {
   #expect(ContinuousClock.now - started < .seconds(2))
 }
 
+@Test func aConnectionNeoMacClosesDuringAttachFailsTheAttachSayingWhy() async throws {
+  // PROC-16: invalid data, or a limit exceeded, before the attach has returned ends the
+  // attach like any other close, and the reason says which it was.
+  let endings: [(bytes: [UInt8], reason: String)] = [
+    // 0xc1 is not a MessagePack type.
+    ([0xc1], "the connection closed: invalid data received from Neovim"),
+    // A message holding a string that declares 4,294,967,295 bytes.
+    (
+      [0x91, 0xdb, 0xff, 0xff, 0xff, 0xff],
+      "the connection closed: Neovim exceeded a NeoMac limit: string size"
+    ),
+  ]
+  for ending in endings {
+    let harness = Harness { _, _ in .silence }
+    let attaching = Task { try await harness.session.attach(harness.options) }
+    let transport = harness.transport
+    #expect(await eventually { transport.requestID(for: "nvim_get_api_info") != nil })
+    transport.deliver(ending.bytes)
+    do {
+      _ = try await attaching.value
+      Issue.record("the attach went through on a closed connection")
+    } catch AttachError.callFailed(let name, let reason) {
+      #expect(name == "nvim_get_api_info")
+      #expect(reason.hasPrefix(ending.reason), "\(reason)")
+    }
+  }
+}
+
 @Test func aConnectionClosedBetweenTwoCallsFailsTheNextOneInTheSameWay() async throws {
   // Every call so far has been answered and none is awaiting a response when the
   // connection closes: the next call of the sequence is the one that fails.

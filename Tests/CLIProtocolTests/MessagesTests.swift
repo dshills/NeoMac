@@ -144,6 +144,23 @@ func aFieldOfTheWrongTypeIsRejectedNamingIt(field: String, value: String) throws
   #expect(rejection(request(["action": "\"\""])) == "the action \"\" is not known")
 }
 
+@Test func anEnvironmentNameThatCouldNotBeAVariablesIsRejected() {
+  // CLI-12: an entry is NAME=value, divided at the first "=".
+  let reason = "\"env\" has a name that is empty or has \"=\" in it"
+  #expect(rejection(request(["env": "{\"\":\"value\"}"])) == reason)
+  #expect(rejection(request(["env": "{\"A=B\":\"value\"}"])) == reason)
+  #expect(rejection(request(["env": "{\"PATH\":\"/bin\",\"=\":\"\"}"])) == reason)
+  // The byte is what divides an entry, whatever character it is part of as text.
+  #expect(rejection(request(["env": "{\"A=\\u0301B\":\"value\"}"])) == reason)
+  // In a value it is nothing special, and neither is an empty value.
+  #expect(rejection(request(["env": "{\"A\":\"B=C\",\"EMPTY\":\"\"}"])) == nil)
+  // After a NUL character anywhere, and before what the paths are.
+  #expect(
+    rejection(request(["env": "{\"A=B\":\"\"}", "nvim_args": "[\"\\u0000\"]"]))
+      == "\"nvim_args\" has a NUL character in it")
+  #expect(rejection(request(["env": "{\"A=B\":\"\"}", "cwd": "\"rel\""])) == reason)
+}
+
 @Test func aStringWithANULCharacterIsRejectedNamingItsField() {
   // CLI-12: such a string cannot reach a process whole.
   #expect(rejection(request(["cwd": "\"/wo\\u0000rk\""])) == "\"cwd\" has a NUL character in it")

@@ -337,7 +337,14 @@ public final class UISession: Sendable {
   private static func describe(_ error: any Error) -> String {
     switch error {
     case let error as RPCError: return error.message
-    case RPCSessionError.closed(let reason): return "the connection closed (\(reason))"
+    case RPCSessionError.closed(let reason):
+      // Why, where NeoMac closed it for what the server sent (SPEC.md PROC-16).
+      switch reason {
+      case .eof, .localClose: return "the connection closed"
+      case .invalidData: return "the connection closed: invalid data received from Neovim"
+      case .limitExceeded(let name):
+        return "the connection closed: Neovim exceeded a NeoMac limit: \(name)"
+      }
     default: return "the response could not be read (\(error))"
     }
   }
