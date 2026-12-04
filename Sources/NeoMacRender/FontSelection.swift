@@ -118,10 +118,18 @@ public struct FontSelection {
     return apply()
   }
 
-  /// View ▸ Bigger or Smaller: one point at a time, within 6 to 72.
+  /// View ▸ Bigger or Smaller: one point at a time, within 6 to 72 (SPEC.md FONT-4).
+  ///
+  /// The step is taken from the size in use, and the adjustment becomes whatever gives
+  /// the new size: a step that reaches a limit from less than a point away is that much
+  /// and no more, and a step away from a limit drops whatever the sum had beyond it. At
+  /// the limit a step towards it does nothing at all, so an adjustment whose sum lies
+  /// beyond the limit is still there when the size it is added to changes.
   public mutating func adjustSize(by points: Double) -> Outcome {
+    let current = size
     let target = min(
-      max(size + points, GuiFont.sizeRange.lowerBound), GuiFont.sizeRange.upperBound)
+      max(current + points, GuiFont.sizeRange.lowerBound), GuiFont.sizeRange.upperBound)
+    guard target != current else { return .unchanged }
     sizeAdjustment = target - baseSize
     return apply()
   }

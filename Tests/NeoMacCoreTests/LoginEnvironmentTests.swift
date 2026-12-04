@@ -49,6 +49,16 @@ private let own = ["PATH": "/usr/bin:/bin", "OWN": "yes"]
   #expect(LoginEnvironment.parse(Data()) == [:])
 }
 
+@Test func ofTwoRecordsWithOneNameTheLaterIsUsed() {
+  // ENV-2. `env` prints each name once; a startup file that prints records of its own
+  // ahead of it is how a name comes twice, and what `env` says is the later one.
+  let output = Data("PATH=/printed/by/a/startup/file\0EDITOR=vi\0PATH=/real\0EDITOR=\0".utf8)
+  #expect(LoginEnvironment.parse(output) == ["PATH": "/real", "EDITOR": ""])
+  // A record that is ignored does not count as the later one.
+  let ignored = Data("PATH=/real\0PATH\0=x\0".utf8)
+  #expect(LoginEnvironment.parse(ignored) == ["PATH": "/real"])
+}
+
 @Test func recordsWhoseNameIsNotAnIdentifierAreIgnored() {
   let output = Data(
     "9LIVES=no\0BASH_FUNC_x%%=() { :; }\0has space=no\0=novalue\0NOEQUALS\0é=no\0GOOD=yes\0a-b=no\0"

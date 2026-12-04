@@ -356,6 +356,61 @@ func aFamilyWithBoldAndNoItalicDrawsBoldItalicWithItsBoldFaceSlanted() throws {
   #expect(selection.size == 11)
 }
 
+@Test func aStepThatMeetsALimitIsNoLongerThanTheLimitAllows() {
+  // FONT-4: from 71.5 pt Bigger gives 72 pt, and the adjustment is the half point taken.
+  var selection = FontSelection(settingsFamily: "", settingsSize: 13)
+  _ = selection.setGuifont("Menlo:h71.5")
+  #expect(selection.adjustSize(by: 1) == .changed)
+  #expect(selection.size == 72)
+  _ = selection.setGuifont("Menlo:h60")
+  #expect(selection.size == 60.5)
+  // And from 6.5 pt Smaller gives 6 pt, half a point down.
+  _ = selection.resetSize()
+  _ = selection.setGuifont("Menlo:h6.5")
+  #expect(selection.adjustSize(by: -1) == .changed)
+  #expect(selection.size == 6)
+  _ = selection.setGuifont("Menlo:h20")
+  #expect(selection.size == 19.5)
+  // A step back from the limit is a whole point, not the half taken to reach it.
+  _ = selection.resetSize()
+  _ = selection.setGuifont("Menlo:h71.5")
+  _ = selection.adjustSize(by: 1)
+  #expect(selection.adjustSize(by: -1) == .changed)
+  #expect(selection.size == 71)
+}
+
+@Test func atTheLimitAStepTowardsItLeavesTheAdjustmentAsItIs() {
+  // FONT-4: "at the limit the item does nothing". Three points bigger at 13 pt is 16 pt.
+  var selection = FontSelection(settingsFamily: "", settingsSize: 13)
+  for _ in 0..<3 { _ = selection.adjustSize(by: 1) }
+  // guifont takes the sum past the limit: 71 + 3 is shown as 72.
+  _ = selection.setGuifont("Menlo:h71")
+  #expect(selection.size == 72)
+  // Bigger changes nothing, the adjustment included: it is 3 again when guifont ends.
+  #expect(selection.adjustSize(by: 1) == .unchanged)
+  #expect(selection.adjustSize(by: 1) == .unchanged)
+  #expect(selection.size == 72)
+  _ = selection.setGuifont("")
+  #expect(selection.size == 16)
+
+  // The same at the lower limit.
+  _ = selection.resetSize()
+  for _ in 0..<3 { _ = selection.adjustSize(by: -1) }
+  _ = selection.setGuifont("Menlo:h7")
+  #expect(selection.size == 6)
+  #expect(selection.adjustSize(by: -1) == .unchanged)
+  _ = selection.setGuifont("")
+  #expect(selection.size == 10)
+
+  // A step away from the limit is one point from the size in use, and what the sum had
+  // beyond the limit is gone with it.
+  _ = selection.setGuifont("Menlo:h7")
+  #expect(selection.adjustSize(by: 1) == .changed)
+  #expect(selection.size == 7)
+  _ = selection.setGuifont("")
+  #expect(selection.size == 13)
+}
+
 @Test func linespaceBelowZeroCountsAsZero() {
   var selection = FontSelection(settingsFamily: "", settingsSize: 13)
   #expect(selection.setLinespace(-3) == .unchanged)
