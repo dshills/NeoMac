@@ -326,6 +326,10 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         }
       })
     self.session = session
+    // From here input has somewhere to go: `sendInput` sends on this session while it
+    // starts, which is how a startup prompt is answered (SPEC.md PROC-5). A start that
+    // fails ends in `fail`, which takes this back.
+    view.serverAttached()
     session.start()
 
     // Nothing about the size has been sent on this connection. The size given here is a
@@ -915,7 +919,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     state = .failed
     attachmentEnd = end
     cursor.stop()
-    view.discardMarkedText()
+    view.serverLost()
     // NeoMac closes the connection on an error (SPEC.md RPC-5, RPC-8).
     session?.close()
     tracker.detached()

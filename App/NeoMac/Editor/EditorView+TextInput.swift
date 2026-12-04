@@ -15,14 +15,24 @@ extension EditorView: @preconcurrency NSTextInputClient {
       marked.clear()
       markedTextChanged()
     }
-    guard !text.isEmpty else { return }
+    // With no server there is nowhere for it to go, and it is not kept (PROC-1).
+    guard marked.takesText, !text.isEmpty else { return }
     deliver(KeyTranslator.escapeText(text))
   }
 
   /// Text being composed: drawn over the grid, never sent (IME-2).
   func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
     let text = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
-    marked.setMarkedText(text, selectedRange: selectedRange)
+    guard marked.setMarkedText(text, selectedRange: selectedRange) else {
+      // The window has no server (PROC-1): nothing is composed, and the input method
+      // is told so once it has returned from this call, or when a server comes if that
+      // is sooner.
+      if !text.isEmpty {
+        refusedComposition = true
+        DispatchQueue.main.async { [weak self] in self?.discardRefusedComposition() }
+      }
+      return
+    }
     markedTextChanged()
   }
 

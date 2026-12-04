@@ -10,6 +10,13 @@ public struct MarkedTextState: Sendable, Equatable {
   /// The selection inside the marked text that the input method asked to be shown.
   public private(set) var selection = NSRange(location: 0, length: 0)
 
+  /// Whether text to compose is taken. It is not while the window is attached to no
+  /// server (SPEC.md PROC-1): what was being composed is forgotten then, and nothing
+  /// the input method offers is kept until this is true again.
+  public var takesText = true {
+    didSet { if !takesText { clear() } }
+  }
+
   public init() {}
 
   private var length: Int { text.utf16.count }
@@ -28,15 +35,19 @@ public struct MarkedTextState: Sendable, Equatable {
 
   /// Replaces the marked text. An empty string ends the composition with nothing marked.
   /// A selection that reaches outside the new text is brought inside it.
-  public mutating func setMarkedText(_ newText: String, selectedRange: NSRange) {
+  /// - Returns: false when the text was not taken (`takesText`), and there is none.
+  @discardableResult
+  public mutating func setMarkedText(_ newText: String, selectedRange: NSRange) -> Bool {
+    guard takesText else { return false }
     text = newText
     guard hasMarkedText, selectedRange.location != NSNotFound else {
       selection = NSRange(location: hasMarkedText ? length : 0, length: 0)
-      return
+      return true
     }
     let start = min(max(0, selectedRange.location), length)
     let end = min(max(start, start + max(0, selectedRange.length)), length)
     selection = NSRange(location: start, length: end - start)
+    return true
   }
 
   /// Forgets the marked text: it was committed, or discarded.

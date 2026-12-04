@@ -52,6 +52,9 @@ final class EditorView: NSView {
 
   /// The text an input method is composing, if any (SPEC.md IME-2).
   var marked = MarkedTextState()
+  /// Whether the input method has offered text to compose while the window had no
+  /// server and has not yet been told to drop it (SPEC.md PROC-1).
+  var refusedComposition = false
   /// Collects what the text input system produces during one key-down (SPEC.md KEY-10).
   var inputBuffer = InputEventBuffer()
   /// The cursor's cell in the view, from the frame last shown, for placing input-method
@@ -549,6 +552,9 @@ final class EditorView: NSView {
       }
     }
     onKeyDown?(arrived)
+    // With no server the key is dropped here, before the input method could make
+    // anything of it (PROC-1).
+    guard marked.takesText else { return }
     let key = keyEvent(from: event)
 
     // A Command chord goes to Neovim, composing or not, and leaves the composition alone;
@@ -627,7 +633,30 @@ final class EditorView: NSView {
     cursorCell = nil
     mouse = MouseTracker()
     scrollAccumulator.reset()
+    serverLost()
+  }
+
+  /// The window is attached to no server from here on (SPEC.md PROC-1): what was being
+  /// composed is dropped unsent, and until `serverAttached` no key is offered to the
+  /// input method and nothing it offers or commits is taken.
+  func serverLost() {
     discardMarkedText()
+    marked.takesText = false
+  }
+
+  /// The window has a server again: keys and the input method's text are for it. What
+  /// the input method began to compose meanwhile is not: it is told to drop that first.
+  func serverAttached() {
+    discardRefusedComposition()
+    marked.takesText = true
+  }
+
+  /// Tells the input method to drop a composition it offered while the window had no
+  /// server. Once for each such composition, so that one begun later is left alone.
+  func discardRefusedComposition() {
+    guard refusedComposition else { return }
+    refusedComposition = false
+    inputContext?.discardMarkedText()
   }
 
   /// Drops the text being composed, if any, without sending it: the mode no longer takes

@@ -143,6 +143,36 @@ struct RenderTests {
     #expect(image.inkCount(x: stage.x(1), y: 0..<image.height, background: white) > 0)
   }
 
+  @Test func theTextOfTheCellAfterAnEmojiGivenOneCellIsDrawnWholeOverIt() throws {
+    let stage = try Stage(columns: 4, rows: 1)
+    // The letter alone first, as in an editor, where plain text is drawn long before any
+    // emoji: its glyphs are then the older ones in the atlas.
+    var model = Model()
+    try model.resize(columns: 4, rows: 1)
+    try model.put([" ", "H", " ", " "], row: 0)
+    let alone = try stage.render(try model.snapshot())
+    // Neovim has given the emoji one cell, and the next cell a letter of its own.
+    try model.put(["😀", "H", " ", " "], row: 0)
+    let image = try stage.render(try model.snapshot())
+
+    // The emoji is drawn at its own size, so part of it lies in the letter's cell.
+    var coloured = 0
+    var solid = 0
+    for y in 0..<image.height {
+      for x in stage.x(1) {
+        let pixel = image[x, y]
+        if pixel.red != pixel.green || pixel.green != pixel.blue { coloured += 1 }
+        // Where the letter's strokes are solid without the emoji, they are with it.
+        if alone[x, y] == black {
+          solid += 1
+          #expect(pixel == black, "the letter is covered at \(x), \(y)")
+        }
+      }
+    }
+    #expect(coloured > 0)
+    #expect(solid > 0)
+  }
+
   // MARK: REND-3
 
   @Test(arguments: ["underline", "undercurl", "underdouble", "underdotted", "underdashed"])

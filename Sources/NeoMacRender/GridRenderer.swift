@@ -376,8 +376,14 @@ public final class GridRenderer {
         quads.append(contentsOf: instances)
       }
       add(grid.solid, texture: placeholder)
-      for (page, instances) in grid.glyphs.sorted(by: { $0.key < $1.key }) {
-        add(instances, texture: atlas.pages[page].texture)
+      // Colour glyphs first, so that where an emoji reaches into the next cell that
+      // cell's own text is drawn over it and stays whole (SPEC.md REND-6).
+      let pages = grid.glyphs.keys.sorted {
+        let (first, second) = (atlas.pages[$0].isColor, atlas.pages[$1].isColor)
+        return first == second ? $0 < $1 : first
+      }
+      for page in pages {
+        add(grid.glyphs[page] ?? [], texture: atlas.pages[page].texture)
       }
       add(grid.decorations, texture: placeholder)
     }

@@ -96,6 +96,26 @@ private let notFound = NSRange(location: NSNotFound, length: 0)
   #expect(state.selectedCharacters == nil)
 }
 
+// MARK: - PROC-1
+
+@Test func withNoServerWhatWasComposedIsForgottenAndNothingOfferedIsTaken() {
+  var state = MarkedTextState()
+  let first = state.setMarkedText("ㅎ", selectedRange: range(1, 0))
+  #expect(first)
+  state.takesText = false
+  #expect(!state.hasMarkedText && state.markedRange.location == NSNotFound)
+  // What the input method offers meanwhile is refused and leaves nothing behind.
+  let refused = state.setMarkedText("하", selectedRange: range(1, 0))
+  #expect(!refused)
+  #expect(!state.hasMarkedText && state.text.isEmpty)
+  #expect(state.substring(in: range(0, 1)) == nil)
+  // With a server again, the next text offered is taken, and not what was refused.
+  state.takesText = true
+  #expect(!state.hasMarkedText)
+  let taken = state.setMarkedText("한", selectedRange: range(1, 0))
+  #expect(taken && state.text == "한")
+}
+
 // MARK: - IME-6
 
 @Test func aModeChangeDiscardsMarkedTextOnlyWhenTheInputMethodIsConfinedToTextEntry() {
