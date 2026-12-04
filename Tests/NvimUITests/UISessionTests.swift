@@ -575,6 +575,54 @@ func aSupportedApiLevelIsAccepted(level: Int) async throws {
   harness.session.close()
 }
 
+@Test func aBufferReportIsAMapOfNameModifiedBuftypeAndTime() async throws {
+  // WIN-6: the notification's form.
+  let harness = Harness()
+  let marker = UIEvent.bufferInfo(
+    BufferInfo(nameBytes: [], isModified: false, buftype: "marker"))
+  /// What a notification with these parameters gives. A second report always follows it,
+  /// so that a report which is dropped is seen to have been dropped.
+  func report(_ parameters: MsgPackValue) async -> [UIEvent] {
+    harness.transport.deliver([2, "neomac_buf", parameters])
+    harness.transport.deliver([2, "neomac_buf", [["buftype": "marker"]]])
+    var events: [UIEvent] = []
+    for _ in 0..<400 where events.last != marker {
+      events += harness.events()
+      if events.last != marker { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+    #expect(events.last == marker)
+    return Array(events.dropLast())
+  }
+
+  // Every key, with the time as a float and as an integer; parameters after the first
+  // and keys that are not known are passed over.
+  #expect(
+    await report([
+      ["name": "/a", "modified": true, "buftype": "", "time": 12.5, "other": [1]], "more",
+    ]) == [
+      .bufferInfo(
+        BufferInfo(nameBytes: [0x2f, 0x61], isModified: true, buftype: "", eventTime: 12.5))
+    ])
+  #expect(
+    await report([["time": 12]])
+      == [.bufferInfo(BufferInfo(nameBytes: [], isModified: false, buftype: "", eventTime: 12))])
+  // A key that is absent has its default: no name, not modified, an ordinary buffer.
+  #expect(
+    await report([[:]]) == [.bufferInfo(BufferInfo(nameBytes: [], isModified: false, buftype: ""))])
+  // A name is bytes, and need not be UTF-8.
+  #expect(
+    await report([["name": .binary([0x2f, 0xff, 0x61])]])
+      == [.bufferInfo(BufferInfo(nameBytes: [0x2f, 0xff, 0x61], isModified: false, buftype: ""))])
+  // A value of the wrong type drops the whole report.
+  #expect(await report([["name": "/a", "modified": 1]]) == [])
+  #expect(await report([["name": 5]]) == [])
+  #expect(await report([["buftype": true]]) == [])
+  #expect(await report([["name": "/a", "time": "now"]]) == [])
+  #expect(await report(["/a"]) == [])
+  #expect(await report([]) == [])
+  harness.session.close()
+}
+
 @Test func exceedingAModelLimitClosesTheSessionNamingTheLimit() async throws {
   let harness = Harness()
   harness.redraw(["grid_resize", [1, 5000, 10]])

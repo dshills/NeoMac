@@ -49,6 +49,38 @@ private func input(
   #expect(mouse.release(.left, row: 0, col: 5, modifiers: []) == nil)
 }
 
+@Test func aPressThatWasNotSentHasNoDragAndNoReleaseWhateverHappensMeanwhile() {
+  // MOUSE-1: Neovim never receives a drag or a release without the press before it.
+  var mouse = MouseTracker()
+  // Pressed while the mouse is off; mouse_on arrives with the button still down. The
+  // tracker is not asked about the mouse for a drag or a release: it goes by the press.
+  #expect(
+    mouse.press(.left, at: GridCell(grid: 2, row: 0, col: 0), modifiers: [], mouseEnabled: false)
+      == nil)
+  #expect(mouse.pressedGrid(.left) == nil)
+  #expect(mouse.drag(.left, row: 3, col: 3, modifiers: []) == nil)
+  #expect(mouse.release(.left, row: 3, col: 3, modifiers: []) == nil)
+  // Pressed in the padding, dragged over a grid and released there.
+  #expect(mouse.press(.left, at: nil, modifiers: [], mouseEnabled: true) == nil)
+  #expect(mouse.drag(.left, row: 1, col: 1, modifiers: []) == nil)
+  #expect(mouse.release(.left, row: 1, col: 1, modifiers: []) == nil)
+  // Another button pressed meanwhile is its own press, sent and followed through.
+  #expect(mouse.press(.left, at: nil, modifiers: [], mouseEnabled: true) == nil)
+  let cell = GridCell(grid: 2, row: 1, col: 1)
+  #expect(
+    mouse.press(.right, at: cell, modifiers: [], mouseEnabled: true)
+      == input("right", "press", 2, 1, 1))
+  #expect(mouse.drag(.left, row: 4, col: 4, modifiers: []) == nil)
+  #expect(
+    mouse.release(.right, row: 1, col: 1, modifiers: []) == input("right", "release", 2, 1, 1))
+  #expect(mouse.release(.left, row: 4, col: 4, modifiers: []) == nil)
+  // Once the button has come up, the next press of it is judged afresh.
+  #expect(
+    mouse.press(.left, at: cell, modifiers: [], mouseEnabled: true)
+      == input("left", "press", 2, 1, 1))
+  #expect(mouse.release(.left, row: 1, col: 1, modifiers: []) == input("left", "release", 2, 1, 1))
+}
+
 @Test func aPressThatWasSentIsFollowedThroughAfterTheMouseIsSwitchedOff() {
   var mouse = MouseTracker()
   _ = mouse.press(.left, at: GridCell(grid: 2, row: 1, col: 1), modifiers: [], mouseEnabled: true)
