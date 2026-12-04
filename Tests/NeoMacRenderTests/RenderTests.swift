@@ -143,6 +143,29 @@ struct RenderTests {
     #expect(image.inkCount(x: stage.x(1), y: 0..<image.height, background: white) > 0)
   }
 
+  @Test func anEmojiUnderABlockCursorKeepsItsColoursOnTheCursorsBackground() throws {
+    let stage = try Stage(columns: 4, rows: 1)
+    var model = Model()
+    try model.resize(columns: 4, rows: 1)
+    try model.put(["😀", "", " ", " "], row: 0)
+    try model.redraw(["grid_cursor_goto", [1, 0, 0]])
+    let image = try stage.render(try model.snapshot())
+    var coloured = 0
+    for y in 0..<image.height {
+      for x in stage.x(0, span: 2) {
+        let pixel = image[x, y]
+        if pixel.red != pixel.green || pixel.green != pixel.blue { coloured += 1 }
+      }
+    }
+    // The emoji has no one colour to change: it is drawn as it is anywhere else.
+    #expect(coloured > 20)
+    // The block is behind it, across both of its cells: black where the face does not
+    // reach, at the corners.
+    #expect(image[stage.x(0).lowerBound, 0] == black)
+    #expect(image[stage.x(1).upperBound - 1, 0] == black)
+    #expect(image[stage.x(2).lowerBound, 0] == white)
+  }
+
   @Test func theTextOfTheCellAfterAnEmojiGivenOneCellIsDrawnWholeOverIt() throws {
     let stage = try Stage(columns: 4, rows: 1)
     // The letter alone first, as in an editor, where plain text is drawn long before any

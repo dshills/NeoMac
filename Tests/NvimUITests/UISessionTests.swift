@@ -498,6 +498,25 @@ func aSupportedApiLevelIsAccepted(level: Int) async throws {
   harness.session.close()
 }
 
+// SPEC.md PERF-3: a notification with several flushes gives a time for each one that
+// changed something to see, and all of them are timed from the one read.
+@Test func everyFlushOfOneNotificationIsTimedFromTheReadThatCompletedIt() async throws {
+  let harness = Harness()
+  harness.redraw(
+    ["grid_resize", [1, 4, 1]], ["grid_line", [1, 0, 0, [[.string("a"), 0]], false]],
+    ["flush", []],
+    ["grid_line", [1, 0, 0, [[.string("b"), 0]], false]], ["flush", []],
+    // Nothing to see has changed since the flush before: this one is no sample.
+    ["flush", []])
+  let session = harness.session
+  #expect(await eventually { session.takeSnapshot()?.sequence == 2 })
+  let times = session.takeFlushTimes(through: 99)
+  #expect(times.map(\.sequence) == [1, 2])
+  #expect(times.first?.readTime == times.last?.readTime)
+  for time in times { UISession.endSignpost(for: time, presentedAt: UptimeClock.now()) }
+  harness.session.close()
+}
+
 @Test func flushTimesNobodyTakesAreBoundedAndTheLossIsCounted() async throws {
   let harness = Harness()
   harness.redraw(["grid_resize", [1, 4, 1]], ["flush", []])
