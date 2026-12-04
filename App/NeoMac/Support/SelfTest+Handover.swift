@@ -63,6 +63,11 @@
       // it (PROC-4). The window opened with it on; turned off now, the restarted server
       // must still be attached to with multigrid, which shows as more than the one grid.
       let multigridSetting = delegate.settings.multigrid
+      // A window is attached before its first frame is shown: the count is of that
+      // frame, so it is waited for, and with multigrid for the window's own grid too.
+      await wait {
+        (window.view.shownSnapshot?.grids.count ?? 0) > (multigridSetting ? 1 : 0)
+      }
       let gridsBefore = window.view.shownSnapshot?.grids.count ?? 0
       delegate.settings.multigrid = false
       window.sendForSelfTest(":restart! +qall!<CR>")
